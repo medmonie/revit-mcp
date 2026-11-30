@@ -253,8 +253,11 @@ if MODE == "task04":
 
 # ============================================================================== scratch: real runs
 elif MODE == "scratch":
-    if info.get("path") or info.get("title", "").startswith(("Revit Task 04", "KTR")):
-        raise SystemExit("scratch mode needs a new, never saved project (no path); nothing edited.")
+    _path = info.get("path") or ""
+    _claude_scratch = "\\RevitMcpScratch\\" in _path and any(d.get("active") and d.get("openedByClaude")
+                                                          for d in bridge_client.call("list_documents", connection=connection).get("documents", []))
+    if (_path and not _claude_scratch) or info.get("title", "").startswith(("Revit Task 04", "KTR")):
+        raise SystemExit("scratch mode needs a new, never saved project or a Claude scratch (model_new); nothing edited.")
     levels = (read("levels", "list_levels", {}, show=False) or {}).get("levels", [])
     level = levels[0]["name"]
     ftypes = (read("floor types", "list_types", {"category": "floors"}, show=False) or {}).get("types", [])
@@ -379,3 +382,4 @@ else:
 
 print("\nSKIPPED: " + "; ".join(SKIPPED) if SKIPPED else "\nSKIPPED: none", flush=True)
 print("ALL CHECKS AS EXPECTED" if not FAILED else "NOT AS EXPECTED: " + "; ".join(FAILED), flush=True)
+sys.exit(1 if FAILED else 0)

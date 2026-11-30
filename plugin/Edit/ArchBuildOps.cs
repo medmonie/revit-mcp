@@ -24,7 +24,7 @@ internal static class ArchBuildOps
         ops["toposolid_create"] = ToposolidCreate;
     }
 
-    private static T TypeOrFirst<T>(Document doc, Obj p, string name, string what, Func<T, bool> ok = null) where T : ElementType
+    internal static T TypeOrFirst<T>(Document doc, Obj p, string name, string what, Func<T, bool> ok = null) where T : ElementType
     {
         var all = new FilteredElementCollector(doc).OfClass(typeof(T)).Cast<T>().Where(t => ok == null || ok(t)).ToList();
         if (all.Count == 0) throw new ArgumentException($"This model has no {what} types. Load or transfer one first.");

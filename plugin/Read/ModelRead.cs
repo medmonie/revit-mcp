@@ -121,12 +121,20 @@ internal static class ModelRead
     public static object ListSheets(Rc rc, Obj p)
     {
         var doc = rc.Doc;
+        // schedules and panel schedules sit on sheets as their own sheet instances, not as viewports
+        var onSheet = new FilteredElementCollector(doc).OfClass(typeof(ScheduleSheetInstance)).Cast<ScheduleSheetInstance>()
+            .Where(i => !i.IsTitleblockRevisionSchedule).Select(i => (sheet: i.OwnerViewId, name: doc.GetElement(i.ScheduleId)?.Name, kind: "schedule"))
+            .Concat(new FilteredElementCollector(doc).OfClass(typeof(Autodesk.Revit.DB.Electrical.PanelScheduleSheetInstance)).Cast<Autodesk.Revit.DB.Electrical.PanelScheduleSheetInstance>()
+                .Select(i => (sheet: i.OwnerViewId, name: doc.GetElement(i.ScheduleId)?.Name, kind: "panel schedule")))
+            .GroupBy(x => x.sheet).ToDictionary(g => g.Key, g => g.ToList());
         var sheets = new FilteredElementCollector(doc).OfClass(typeof(ViewSheet)).Cast<ViewSheet>()
             .Where(s => !s.IsTemplate).OrderBy(s => s.SheetNumber, StringComparer.OrdinalIgnoreCase)
             .Select(s => new
             {
                 id = s.Id.Value, number = s.SheetNumber, name = s.Name,
                 views = s.GetAllPlacedViews().Select(id => doc.GetElement(id)?.Name).ToList(),
+                schedules = onSheet.TryGetValue(s.Id, out var l) ? l.Where(x => x.kind == "schedule").Select(x => x.name).ToList() : new List<string>(),
+                panelSchedules = onSheet.TryGetValue(s.Id, out var l2) ? l2.Where(x => x.kind == "panel schedule").Select(x => x.name).ToList() : new List<string>(),
             });
         return Describe.Page(p, sheets, "sheets", 500);
     }

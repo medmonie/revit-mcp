@@ -177,7 +177,19 @@ internal static class AnalysisRead
             model = doc.Title, count = rows.Count, truncated = rows.Count > limit,
             byType = rows.GroupBy(r => (string)r["type"] ?? "?").Select(g => new { type = g.Key, count = g.Count() }).ToList(),
             items = rows.Take(limit).ToList(),
-            note = "Connections as placed in Revit (type, connected members, approval, code checking). Plates, bolts and welds are not read yet.",
+            types = new FilteredElementCollector(doc).OfClass(typeof(StructuralConnectionHandlerType)).Cast<Element>().Select(t => t.Name).OrderBy(x => x).ToList(),
+            approvalTypes = ApprovalNames(doc),
+            note = "Connections as placed in Revit (type, connected members, approval, code checking); types are those loaded in the model, for steel_connection_create. Plates, bolts and welds are not read (they need the Advance Steel libraries).",
         };
+    }
+
+    private static List<string> ApprovalNames(Document doc)
+    {
+        try
+        {
+            StructuralConnectionApprovalType.GetAllStructuralConnectionApprovalTypes(doc, out ICollection<ElementId> ids);
+            return ids.Select(i => doc.GetElement(i)?.Name).Where(x => x != null).OrderBy(x => x).ToList();
+        }
+        catch { return new List<string>(); }
     }
 }

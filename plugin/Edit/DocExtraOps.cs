@@ -23,12 +23,41 @@ internal static class DocExtraOps
     /// </summary>
     public static Dimension LinearDim(Document doc, Obj p, View view, Line line, ReferenceArray refs)
     {
-        if (!(Str(p, "type") is string name)) return doc.Create.NewDimension(view, line, refs);
+        string stringType = Choice(p, "string_type", null, "continuous", "baseline", "ordinate");
+        if (!(Str(p, "type") is string name) && stringType == null) return doc.Create.NewDimension(view, line, refs);
         var types = new FilteredElementCollector(doc).OfClass(typeof(DimensionType)).Cast<DimensionType>()
             .Where(t => t.StyleType == DimensionStyleType.Linear || t.StyleType == DimensionStyleType.LinearFixed).ToList();
-        var dt = types.FirstOrDefault(t => t.Name.Equals(name, StringComparison.OrdinalIgnoreCase))
-                 ?? throw new ArgumentException($"No linear dimension type '{name}'. Linear types: {string.Join(", ", types.Select(t => t.Name).Distinct().OrderBy(x => x))}.");
+        DimensionType dt;
+        if (Str(p, "type") is string tn)
+            dt = types.FirstOrDefault(t => t.Name.Equals(tn, StringComparison.OrdinalIgnoreCase))
+                 ?? throw new ArgumentException($"No linear dimension type '{tn}'. Linear types: {string.Join(", ", types.Select(t => t.Name).Distinct().OrderBy(x => x))}.");
+        else
+        {
+            var def = doc.GetElement(doc.GetDefaultElementTypeId(ElementTypeGroup.LinearDimensionType)) as DimensionType;
+            dt = def ?? types.FirstOrDefault() ?? throw new ArgumentException("The model has no linear dimension type.");
+        }
+        if (stringType != null) dt = WithStringType(doc, dt, stringType);
         return doc.Create.NewDimension(view, line, refs, dt);
+    }
+
+    /// <summary>The linear type as given, or a duplicate of it ("&lt;name&gt; - Ordinate") whose Dimension String Type is the one asked for.</summary>
+    public static DimensionType WithStringType(Document doc, DimensionType baseType, string stringType)
+    {
+        // matched on the value Revit shows (Continuous / Baseline / Ordinate), not on the stored integer
+        string label = char.ToUpper(stringType[0]) + stringType.Substring(1);
+        bool Is(DimensionType t) => string.Equals(t.get_Parameter(BuiltInParameter.LINEAR_DIM_TYPE)?.AsValueString(), label, StringComparison.OrdinalIgnoreCase);
+        var bp = baseType.get_Parameter(BuiltInParameter.LINEAR_DIM_TYPE)
+                 ?? throw new ArgumentException($"Dimension type '{baseType.Name}' has no Dimension String Type.");
+        if (Is(baseType)) return baseType;
+        string newName = $"{baseType.Name} - {label}";
+        var existing = new FilteredElementCollector(doc).OfClass(typeof(DimensionType)).Cast<DimensionType>().FirstOrDefault(t => t.Name == newName && Is(t));
+        if (existing != null) return existing;
+        var dup = (DimensionType)baseType.Duplicate(newName);
+        var dp = dup.get_Parameter(BuiltInParameter.LINEAR_DIM_TYPE);
+        if (dp == null || dp.IsReadOnly) throw new InvalidOperationException($"Revit did not let '{newName}' change its Dimension String Type.");
+        for (int v = 0; v <= 3 && !Is(dup); v++) { try { dp.Set(v); } catch { /* not a valid value */ } }
+        if (!Is(dup)) throw new InvalidOperationException($"Revit kept '{newName}' as Dimension String Type {dp.AsValueString()}.");
+        return dup;
     }
 
     // ---------------------------------------------------------------- colour fill schemes

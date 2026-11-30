@@ -1,7 +1,7 @@
 # Roadmap
 
 Planned and finished work for the Revit MCP bridge, by phase. S = one build batch, M = one or two batches with a live
-test, L = several batches. Status as of version 0.31.0 (28 November 2026).
+test, L = several batches. Status as of version 0.32.0 (28 November 2026).
 
 | Status | Meaning |
 |---|---|
@@ -89,18 +89,18 @@ The whole Revit API (2024 and 2027: 2,713 public types) is mapped against the br
 | Project base point, survey point, shared coordinates: read | Read | High | S | Done (0.18.0) |
 | Annotation values: dimension values, tag text, for drawing QA | Read | High | S | Done (0.18.0) |
 
-## Phase 7 - Reinforcement completion (in progress)
+## Phase 7 - Reinforcement completion (done)
 
 | Feature | Read / edit | Priority | Effort | Status |
 |---|---|---|---|---|
-| Path reinforcement for walls and slabs (given values) | Edit | High | M | Built (0.19.0) |
-| Fabric sheets and fabric areas | Edit | High | M | Built (0.19.0) |
-| Rebar hooks from the model's hook types (given by the engineer) | Edit | High | M | Built (0.19.0, on existing bar sets) |
-| Rebar tags and rebar views (sections through members) | Edit | High | M | Built (0.19.0 rebar_annotate; sections by section_create; tags by tag_elements) |
-| Couplers | Edit | Medium | M | Built (0.19.0) |
-| Rebar in sloped, curved and irregular members | Edit | Medium | L | Planned |
-| Path reinforcement, couplers, rebar containers in rebar_list | Read | Medium | S | Built (0.19.0 / 0.20.0) |
-| Revit 2027: splices by rules, cranks, numbering schemas | Edit | Medium | M | Splices built (0.20.0); numbering read and renumber built for both versions; cranks and 2027 numbering-schema creation planned |
+| Path reinforcement for walls and slabs (given values) | Edit | High | M | Done (0.19.0; re-tested 0.32.0 on Revit 2024 and 2027) |
+| Fabric sheets and fabric areas | Edit | High | M | Done (0.19.0; re-tested 0.32.0) |
+| Rebar hooks from the model's hook types (given by the engineer) | Edit | High | M | Done (0.19.0, on existing bar sets; re-tested 0.32.0) |
+| Rebar tags and rebar views (sections through members) | Edit | High | M | Done (0.19.0 rebar_annotate; sections by section_create; tags by tag_elements; re-tested 0.32.0) |
+| Couplers | Edit | Medium | M | Done (0.19.0; re-tested 0.32.0) |
+| Rebar in sloped, curved and irregular members | Edit | Medium | L | Done 0.32 (rebar_beam: sloped beams along their axis, level curved beams with arc bars and stirrups along the arc; rebar_column: slanted columns; rebar_from_curves: planar sets or free-form bars along the engineer's centrelines; column_create slanted) |
+| Path reinforcement, couplers, rebar containers in rebar_list | Read | Medium | S | Done (0.19.0 / 0.20.0; re-tested 0.32.0) |
+| Revit 2027: splices by rules, cranks, numbering schemas | Edit | Medium | M | Done: splices (0.20.0), numbering read and renumber (both versions), 0.32 crank_type_create / rebar_crank_set (cranks Revit cannot form are refused) and numbering_schema_create (parameter checked against the filter) |
 
 ## Phase 8 - Modify and documentation depth (done)
 
@@ -134,18 +134,22 @@ The whole Revit API (2024 and 2027: 2,713 public types) is mapped against the br
 | Load cases, combinations and loads: read | Read | Medium | M | Done (tested 0.30.0 on 2024 and 2027) |
 | Place loads and load cases from given values (no load derivation) | Edit | Low | L | Done (0.22.0: load cases, combinations, hosted point / line / area loads; analytical members and panels; 0.30.0: end releases, point / line / area supports; 0.22.0 checks passed on Revit 2027) |
 
-## Phase 11 - Architectural and site modelling (done except pile caps and DirectShape; the architecture rows were done in phase 17)
+## Phase 11 - Architectural and site modelling (done in 0.33.0; the architecture rows were done in phase 17)
 
 | Feature | Read / edit | Priority | Effort | Status |
 |---|---|---|---|---|
-| Pile caps and piles from a layout or Excel | Edit | Medium | S | Planned |
+| Pile caps and piles from a layout | Edit | Medium | S | Done (0.33.0 pile_cap_create) |
 | Roofs and ceilings | Edit | Low | M | Done in phase 17 (0.31.0) |
 | Slab edges and wall sweeps | Edit | Low | M | Done in phase 17 (0.31.0) |
 | Stairs, railings, ramps | Edit | Low | L | Done in phase 17 (0.31.0; ramps not possible) |
 | Curtain walls and grids | Edit | Low | L | Done in phase 17 (0.31.0) |
 | Rooms, areas, spaces: read, create | Read + Edit | Low | M | Done (0.21.0 read; 0.22.0 rooms and spaces at points or every region, separation lines; 0.31.0 area plans, boundaries and areas) |
 | Topography and site (toposolid) | Edit | Low | M | Done in phase 17 (0.31.0) |
-| Imported or free-form geometry (DirectShape) | Edit | Low | M | Planned |
+| Imported or free-form geometry (DirectShape): clash markers from link_clashes / find_overlaps, boxes, meshes | Edit | Medium | M | Done (0.33.0 marker_create) |
+| Column attachment to beams / floors (ColumnAttachment) | Edit | Medium | S | Done (0.33.0 column_attach) |
+| Wall attach top / base to floors or roofs | Edit | Medium | S | Done (0.33.0 wall_attach, Revit 2027 only: no API in 2024) |
+| Section dimensions per framing / column type (StructuralSectionUtils) | Read | Medium | S | Done (0.33.0 section_properties) |
+| Trusses | Edit | Low | M | Done (0.33.0 truss_create) |
 
 ## Phase 12 - Worksharing (done)
 
@@ -166,13 +170,13 @@ The whole Revit API (2024 and 2027: 2,713 public types) is mapped against the br
 | Place MEP equipment and fixtures and connect them to systems | Edit | Low | M | Done in phase 18 (0.27.0 / 0.29.0) |
 | Create systems and assign elements | Edit | Low | L | Done in phase 18 (0.25.0 mep_system_create / add / remove) |
 
-## Phase 14 - Steel connections (planned)
+## Phase 14 - Steel connections (0.41.0 built; create / edit tested as dry runs on Task 02, Revit 2024)
 
 | Feature | Read / edit | Priority | Effort | Status |
 |---|---|---|---|---|
 | Read steel connections: type, members joined, plates, bolts | Read | Low | S | Built (0.21.0: type, members, approval; tested on Task 02, 80 connections; plates / bolts not yet) |
-| Place connections of a type the engineer chooses between given members | Edit | Low | L | Planned |
-| Steel plates, bolts, cuts and welds (Steel namespace) from given values | Edit | Low | L | Planned |
+| Place connections of a type the engineer chooses between given members | Edit | Low | L | Built 0.41.0 (steel_connection_create / _edit; types and approvals listed by steel_connections); dry runs on Task 02 (Revit 2024) as expected; 0.41.1 suggests the closest type names |
+| Steel plates, bolts, cuts and welds (Steel namespace) from given values | Edit | Low | L | Not built: needs the Advance Steel libraries (not in the Revit API references); connection types carry them |
 
 ## Phase 15 - Model QA and query depth (done)
 
@@ -234,15 +238,71 @@ equipment capacity, sizes, flow rates, lighting levels, circuit loads) come from
 | Sleeves (sleeve families) at crossings found by mep_crossings, beside the existing crossing_opening | Edit | P1 | S | Done 0.29 (sleeve_place, host or link, measured lengths plus clearance) |
 | Connectors and flow direction read (the rest of phase 13's first row) | Read | P2 | S | Done 0.27 (mep_connectors) |
 
+## Phase 19 - Rebar shop drawings (done in 0.34.0)
+
+| Feature | Read / edit | Priority | Effort | Status |
+|---|---|---|---|---|
+| Bending details (RebarBendingDetail; Revit 2024 and 2027) | Edit | High | M | Done (0.34.0) |
+| Rebar by shape name (Rebar.CreateFromRebarShape) | Edit | High | S | Done (0.34.0) |
+| Split a bar (Rebar.SplitRebar) | Edit | Medium | S | Done (0.34.0, Revit 2027 only: no API in 2024) |
+| Area / path reinforcement systems to single bars (ConvertRebarInSystemToRebars) | Edit | Medium | S | Done (0.34.0) |
+| Tag by example (Revit 2027), tag leader / elbow editing | Edit | Medium | S | Done (0.34.0: tag_by_example 2027 only, tag_edit) |
+
+## Phase 20 - Deliverables and ISO 19650 information (done: 0.35.0, leftovers in 0.38.0)
+
+| Feature | Read / edit | Priority | Effort | Status |
+|---|---|---|---|---|
+| Drawing registers: sheet list, view list, revision schedule, note block, keynote legend | Edit | High | S | Done (0.35.0; revision schedule only in a title block family) |
+| Placeholder sheets; revision numbering sequences | Edit | Medium | S | Done (0.35.0) |
+| Keynote file and classification file reload | Edit | Medium | S | Done (0.35.0) |
+| IFC category / parameter mapping templates (Revit 2027) | Edit | Medium | M | Done (0.35.0) |
+| Acquire / publish shared coordinates, set project position (own confirmation each: moves every link) | Edit | Medium | M | Done (0.35.0; 0.38.0 acquire and publish tested live on a linked model, both years) |
+| Arc length (2027) and ordinate dimensions | Edit | Low | S | Done (0.38.0 dimension_arc_length on 2027; string_type continuous / baseline / ordinate on dimension_elements and dimension_rotated) |
+
+## Phase 21 - Navisworks coordination models, Revit 2027 (0.41.0 built; linking a real NWC to run)
+
+| Feature | Read / edit | Priority | Effort | Status |
+|---|---|---|---|---|
+| Link NWC / NWD from a path or ACC, reload, colour / transparency overrides | Edit | Medium | M | Built 0.41.0 for local paths (coordination_model_link / _manage / _override, coordination_models read); ACC links not yet; live test pending |
+| Extended properties read | Read | Low | M | Not built: needs a reference picked inside the model |
+
+## Phase 22 - Family creation and editing (done: 0.36.0 parametric solids, 0.37.0 sweeps, visibility, nested, hosted templates, size tables)
+
+| Feature | Read / edit | Priority | Effort | Status |
+|---|---|---|---|---|
+| Open a family, edit type parameters and formulas, reload into the project | Edit | Medium | M | Done (family_parameters, phase 16) |
+| Size tables | Edit | Low | M | Done (0.37.0 family_create size_tables: CSV imported, rows / columns reported) |
+| New parametric families from a spec: the office template, reference planes, parameters and types, labelled and locked dimensions, solids and voids (extrusion, blend, revolve), materials, subcategories | Edit | High | L | Done (0.36.0 family_create; blend run live in 0.37.0) |
+| Sweeps, visibility parameters, nested families, hosted (face / wall) templates | Edit | Medium | M | Done (0.37.0: sweep along a sketched path, visible bound to a yes / no parameter, nested .rfa or project families with linked parameters, wall- and face-based templates with host openings; family_place with host / side). Revit's API cannot make a family void cut the template's host wall: openings are used instead |
+| Flex test before loading: every type applied, labelled dimensions checked against the values, failures reported | Read | High | M | Done (0.36.0) |
+| First families: embed plates, sleeves, precast units, pile caps, simple profiles | Edit | High | M | Done for embed plate and sleeve (tests); others from specs as needed |
+
+Sizes, shapes and parameters come from the engineer's spec; the family follows the office template, naming and
+subcategories. Nothing is designed.
+
+## Phase 23 - Architecture and MEP extras (MEP 0.39.0, electrical 0.40.0; architecture 0.41.0, tested)
+
+| Feature | Read / edit | Priority | Effort | Status |
+|---|---|---|---|---|
+| Path of travel (egress) checks | Read + Edit | Low | M | Built 0.41.0 (path_of_travel_create, paths_of_travel) |
+| Panel schedules; flex duct / pipe; placeholder conversion | Edit | Low | M | Done (0.39.0 panel_schedule_create, mep_flex_create, mep_placeholder_create / _convert) |
+| Electrical (from the Task 03 review): wires, panel schedule contents and slots, load classifications, demand factors, circuit paths, feed tree, per-phase loads, electrical settings | Read + Edit | Medium | M | Done (0.40.0). Not possible: switch systems (no API); calculated schedule fields (no API) |
+| Building pads, property lines, sub-regions; stacked walls; fascia, gutter, extrusion roofs; curtain systems | Edit | Low | M | Built 0.41.0 (property lines 2027 only; stacked walls from existing stacked types: the API cannot edit their layout) |
+| Sketch edits in place (SketchEditScope); scope box assign; analysis results display; patterns | Edit | Low | M | Built 0.41.0 (sketch_edit, scope_box_assign, fill_pattern_create); analysis results display not built. Scope boxes cannot be created (no API) |
+
+Next: steel connections on a steel model; link a real NWC / NWD. Not possible via the API: calculated schedule
+fields (added to the list below).
+
 ## Out of scope
 
 | Feature | Status |
 |---|---|
 | Any design: code-calculated anchorage or laps, MEP sizing and calculations, connection design | Out of scope |
-| Point clouds, extensible storage, creating family geometry, fabrication parts | Out of scope |
+| Point clouds, extensible storage, fabrication parts | Out of scope |
 | Move elements into a design option; non-shared project parameters | Not possible (no API) |
 | Create spot slopes; radial dimensions in Revit 2024 | Not possible (no API) |
 | Create ramps; create area schemes | Not possible (no API) |
+| Calculated (formula) schedule fields | Not possible (no API) |
 
 ## Open checks
 

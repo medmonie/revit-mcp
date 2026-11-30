@@ -51,6 +51,22 @@ internal static class StructureOps
         bool structural = Flag(p, "structural", true);
         var symbol = Find.Symbol(doc, NeedStr(p, "type"), structural ? BuiltInCategory.OST_StructuralColumns : BuiltInCategory.OST_Columns);
         var level = Find.NeedLevel(doc, p);
+        if (Has(p, "slanted"))
+        {
+            // slanted columns: each from its base point to its top point (3D), on the level given
+            if (Has(p, "points")) throw new ArgumentException("Give 'points' (vertical columns) or 'slanted', not both.");
+            if (!structural) throw new ArgumentException("Slanted columns are structural columns.");
+            if (!symbol.IsActive) { symbol.Activate(); doc.Regenerate(); }
+            var made = new List<long>();
+            foreach (var (it, i) in ObjList(p, "slanted", 500).Select((it, i) => (it, i)))
+            {
+                var b = U.NeedPt(it, "base", level.Elevation); var t = U.NeedPt(it, "top", level.Elevation);
+                if (t.Z <= b.Z + U.Mm(10)) throw new ArgumentException($"slanted[{i + 1}]: the top must be above the base.");
+                var col = doc.Create.NewFamilyInstance(Line.CreateBound(b, t), symbol, level, RStruct.StructuralType.Column);
+                made.Add(col.Id.Value);
+            }
+            return new { created = made.Count, type = Find.TypeLabel(symbol), slanted = true, ids = made };
+        }
         var top = Has(p, "top_level") ? Find.LevelOf(doc, Ref(p, "top_level")) : null;
         double? height = Dbl(p, "height");
         if (top == null && height == null) throw new ArgumentException("column_create needs 'top_level' or 'height'.");
@@ -134,6 +150,14 @@ internal static class StructureOps
             var curve = U.Curve(walls[i], $"wall {i + 1}", level.ProjectElevation, flatten: true);
             ids.Add(PlaceWall(c, curve, type, level, top, height, baseOff, topOff, structural, flip).Id.Value);
         }
+        if (type.Kind == WallKind.Stacked)
+        {
+            // a stacked wall is made of basic walls Revit stacks by the type's own layout (the API cannot edit that layout)
+            doc.Regenerate();
+            var members = ids.Select(id => doc.GetElement(new ElementId(id)) as Wall).Where(w => w != null && w.IsStackedWall)
+                .Select(w => new { id = w.Id.Value, members = w.GetStackedWallMemberIds().Select(m => new { id = m.Value, type = (doc.GetElement(m) as Wall)?.WallType.Name }).ToList() }).ToList();
+            return new { created = ids.Count, type = type.Name, kind = "stacked", ids, stacked = members };
+        }
         return new { created = ids.Count, type = type.Name, ids };
     }
 
@@ -203,14 +227,54 @@ internal static class StructureOps
         var level = Find.NeedLevel(doc, p);
         double rotation = U.Rad(Dbl(p, "rotation") ?? 0);
         double offset = U.Len(p, "offset", 0);
+        var placement = symbol.Family.FamilyPlacementType;
+        Element host = Has(p, "host") ? c.Editable(Find.Elem(doc, NeedId(p, "host"))) : null;
+        if (host == null && (placement == FamilyPlacementType.OneLevelBasedHosted || placement == FamilyPlacementType.WorkPlaneBased && symbol.Family.get_Parameter(BuiltInParameter.FAMILY_HOSTING_BEHAVIOR)?.AsInteger() > 0))
+            throw new ArgumentException($"'{Find.TypeLabel(symbol)}' is a hosted family ({placement}): give 'host' (the wall, floor or element to place it on).");
+        if (!symbol.IsActive) { symbol.Activate(); doc.Regenerate(); }
         var ids = new List<long>();
         foreach (var pt in U.PtList(p, "points", 1, 2000))
         {
             var at = new XYZ(pt.X, pt.Y, level.ProjectElevation + offset);
-            var inst = doc.Create.NewFamilyInstance(at, symbol, level, RStruct.StructuralType.NonStructural);
-            Rotate(doc, inst, at, rotation);
+            FamilyInstance inst;
+            if (host == null) inst = doc.Create.NewFamilyInstance(at, symbol, level, RStruct.StructuralType.NonStructural);
+            else if (placement == FamilyPlacementType.OneLevelBasedHosted) inst = doc.Create.NewFamilyInstance(at, symbol, host, level, RStruct.StructuralType.NonStructural);
+            else
+            {
+                var (faceRef, face) = HostFace(host, at, Str(p, "side"));
+                var proj = face.Project(at) ?? throw new ArgumentException($"point {U.Xyz(at)} does not fall on the chosen face of element {host.Id.Value}.");
+                var n = face is PlanarFace pf ? pf.FaceNormal : face.ComputeNormal(proj.UVPoint);
+                var dir = Math.Abs(n.Z) > 0.9 ? XYZ.BasisX : n.CrossProduct(XYZ.BasisZ).Normalize();
+                inst = doc.Create.NewFamilyInstance(faceRef, proj.XYZPoint, dir, symbol);
+            }
+            if (Math.Abs(rotation) > 1e-12) Rotate(doc, inst, at, rotation);
             ids.Add(inst.Id.Value);
         }
-        return new { created = ids.Count, type = Find.TypeLabel(symbol), ids };
+        return new { created = ids.Count, type = Find.TypeLabel(symbol), placement = placement.ToString(), host = host?.Id.Value, ids };
+    }
+
+    /// <summary>The host face to place a face-based family on: a wall's exterior / interior side, a floor's top / bottom, else the face nearest the point.</summary>
+    private static (Reference, Face) HostFace(Element host, XYZ at, string side)
+    {
+        IList<Reference> refs = null;
+        try
+        {
+            if (host is Wall w) refs = HostObjectUtils.GetSideFaces(w, string.Equals(side, "interior", StringComparison.OrdinalIgnoreCase) ? ShellLayerType.Interior : ShellLayerType.Exterior);
+            else if (host is HostObject ho) refs = string.Equals(side, "bottom", StringComparison.OrdinalIgnoreCase) ? HostObjectUtils.GetBottomFaces(ho) : HostObjectUtils.GetTopFaces(ho);
+        }
+        catch (Autodesk.Revit.Exceptions.ApplicationException) { refs = null; }
+        var cands = new List<(Reference, Face)>();
+        if (refs != null) foreach (var r in refs) if (host.GetGeometryObjectFromReference(r) is Face f) cands.Add((r, f));
+        if (cands.Count == 0)
+        {
+            var geo = host.get_Geometry(new Options { ComputeReferences = true });
+            foreach (var go in geo)
+            {
+                var solids = go is Solid s0 ? new[] { s0 } : go is GeometryInstance gi ? gi.GetInstanceGeometry().OfType<Solid>().ToArray() : new Solid[0];
+                foreach (var so in solids) foreach (Face f in so.Faces) if (f.Reference != null) cands.Add((f.Reference, f));
+            }
+        }
+        if (cands.Count == 0) throw new ArgumentException($"element {host.Id.Value} has no face to host the family.");
+        return cands.OrderBy(cf => { var pr = cf.Item2.Project(at); return pr == null ? double.MaxValue : pr.Distance; }).First();
     }
 }

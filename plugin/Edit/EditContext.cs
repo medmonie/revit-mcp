@@ -41,6 +41,13 @@ internal sealed class EditContext
         p.Set(value);
     }
 
+    public void SetBuiltinText(Element e, string bip, string value)
+    {
+        var p = Find.Builtin(e, bip);
+        if (p == null || p.IsReadOnly) { Warn($"element {e.Id.Value} has no writable parameter {bip}; left as it is."); return; }
+        p.Set(value);
+    }
+
     public void SetBuiltin(Element e, string bip, double feet)
     {
         var p = Find.Builtin(e, bip);

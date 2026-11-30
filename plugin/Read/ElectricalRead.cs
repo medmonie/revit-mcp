@@ -46,8 +46,23 @@ internal static class ElectricalRead
             ["current"] = Shown(s, "RBS_ELEC_APPARENT_CURRENT_PARAM"), ["rating"] = Shown(s, "RBS_ELEC_CIRCUIT_RATING_PARAM"),
             ["wireType"] = Shown(s, "RBS_ELEC_CIRCUIT_WIRE_TYPE_PARAM"), ["wireSize"] = Shown(s, "RBS_ELEC_CIRCUIT_WIRE_SIZE_PARAM"),
             ["length"] = Shown(s, "RBS_ELEC_CIRCUIT_LENGTH_PARAM"), ["elementCount"] = els.Count,
+            ["phaseLoadVA"] = PhaseLoads(s), ["pathMode"] = PathMode(s),
             ["elements"] = els.Take(maxElements).Select(x => x.Id.Value).ToList(),
         };
+    }
+
+    internal static double VA(double internalValue) => Math.Round(UnitUtils.ConvertFromInternalUnits(internalValue, UnitTypeId.VoltAmperes), 1);
+
+    /// <summary>Apparent load per phase (VA) as Revit computes it; phases a circuit does not use are 0.</summary>
+    internal static object PhaseLoads(ElectricalSystem s)
+    {
+        try { return new { a = VA(s.ApparentLoadPhaseA), b = VA(s.ApparentLoadPhaseB), c = VA(s.ApparentLoadPhaseC) }; }
+        catch { return null; }
+    }
+
+    internal static string PathMode(ElectricalSystem s)
+    {
+        try { return s.CircuitPathMode.ToString(); } catch { return null; }
     }
 
     /// <summary>
@@ -81,6 +96,27 @@ internal static class ElectricalRead
                 };
             }).OrderBy(o => (string)o["name"]).ToList();
         // loads (devices, fixtures, equipment) with an electrical connector that is on no circuit
+        // which circuit (of which panel) feeds each panel: a panel that is a load on another panel's circuit
+        var fedBy = new Dictionary<long, ElectricalSystem>();
+        foreach (var s in new FilteredElementCollector(doc).OfClass(typeof(ElectricalSystem)).Cast<ElectricalSystem>())
+        {
+            Element[] els;
+            try { els = s.Elements.Cast<Element>().ToArray(); } catch { continue; }
+            foreach (var e in els) if (IsPanel(e) && s.BaseEquipment?.Id != e.Id) fedBy[e.Id.Value] = s;
+        }
+        foreach (var pn in panels)
+        {
+            var fs = fedBy.TryGetValue((long)pn["id"], out var x) ? x : null;
+            pn["fedFrom"] = fs == null ? null : new Obj { ["panel"] = fs.PanelName, ["panelId"] = fs.BaseEquipment?.Id.Value, ["circuit"] = fs.CircuitNumber, ["circuitId"] = fs.Id.Value };
+            pn["feeds"] = fedBy.Where(kv => kv.Value.BaseEquipment?.Id.Value == (long)pn["id"])
+                .Select(kv => panels.FirstOrDefault(q => (long)q["id"] == kv.Key)?["name"] ?? kv.Key.ToString(CultureInfo.InvariantCulture)).ToList();
+        }
+        Obj Tree(Obj pn, int depth) => new Obj
+        {
+            ["panel"] = pn["name"],
+            ["feeds"] = depth > 12 ? new List<Obj>() : panels.Where(q => q["fedFrom"] is Obj f && Equals(f["panelId"], pn["id"])).Select(q => Tree(q, depth + 1)).ToList(),
+        };
+        var panelTree = panels.Where(q => q["fedFrom"] == null).Select(q => Tree(q, 0)).ToList();
         var loose = new List<Obj>();
         int looseCount = 0;
         foreach (var e in new FilteredElementCollector(doc).WherePasses(new ElementMulticategoryFilter(LoadCats)).WhereElementIsNotElementType())
@@ -93,7 +129,7 @@ internal static class ElectricalRead
         }
         return new
         {
-            model = doc.Title, link, panels, panelCount = panels.Count, circuitCount = systems.Count,
+            model = doc.Title, link, panels, panelCount = panels.Count, panelTree, circuitCount = systems.Count,
             circuits = systems.Take(limit).Select(s => CircuitRow(doc, s)).ToList(),
             notOnACircuit = looseCount, unassigned = loose, truncated = systems.Count > limit || looseCount > limit,
             note = "Values as Revit computes and shows them (with their units). Loads, ratings and demand factors come from the families and the engineer; nothing is sized here.",

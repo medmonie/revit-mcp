@@ -63,6 +63,11 @@ internal static class Registry
         Read("list_grids", ModelRead.ListGrids);
         Read("list_views", ModelRead.ListViews);
         Read("list_sheets", ModelRead.ListSheets);
+        Read("electrical_wires", ElectricalExtraRead.ElectricalWires);
+        Read("panel_schedule_data", ElectricalExtraRead.PanelScheduleData);
+        Read("electrical_settings", ElectricalExtraRead.ElectricalSettings);
+        Read("paths_of_travel", ArchCoordRead.PathsOfTravel);
+        Read("coordination_models", ArchCoordRead.CoordinationModels);
         Read("count_by_category", ModelRead.CountByCategory);
         Read("list_types", ModelRead.ListTypes);
         Read("list_materials", ModelRead.ListMaterials);
@@ -104,6 +109,7 @@ internal static class Registry
         Read("check_materials", QaRead.CheckMaterials);
         Read("check_names", QaRead.CheckNames);
         Read("type_layers", ArchRead.TypeLayers);
+        Read("section_properties", StructureRead.SectionProperties);
         Read("room_finishes", ArchRead.RoomFinishes);
         Read("arch_qa", ArchRead.ArchQa);
         Read("find_overlaps", OverlapRead.FindOverlaps);

@@ -16,7 +16,7 @@ internal static class FamilyOps
     }
 
     /// <summary>Loading back after type values were set in the family: the family's values win for its types.</summary>
-    private sealed class OverwriteValues : IFamilyLoadOptions
+    internal sealed class OverwriteValues : IFamilyLoadOptions
     {
         public bool OnFamilyFound(bool familyInUse, out bool overwriteParameterValues) { overwriteParameterValues = true; return true; }
         public bool OnSharedFamilyFound(Family sharedFamily, bool familyInUse, out FamilySource source, out bool overwriteParameterValues)
@@ -56,7 +56,7 @@ internal static class FamilyOps
         return (fams.Where(f => !f.IsInPlace && f.IsEditable).ToList(), fams.Where(f => f.IsInPlace || !f.IsEditable).Select(f => f.Name).ToList());
     }
 
-    private static string Why(Exception ex)
+    internal static string Why(Exception ex)
     {
         var parts = new List<string>();
         for (var e = ex; e != null; e = e.InnerException) parts.Add(e.GetType().Name + ": " + e.Message);
@@ -220,14 +220,14 @@ internal static class FamilyOps
 
     // ---------------------------------------------------------------- family parameters and formulas (no geometry)
 
-    private static readonly Dictionary<string, ForgeTypeId> Specs = new Dictionary<string, ForgeTypeId>(StringComparer.OrdinalIgnoreCase)
+    internal static readonly Dictionary<string, ForgeTypeId> Specs = new Dictionary<string, ForgeTypeId>(StringComparer.OrdinalIgnoreCase)
     {
         ["length"] = SpecTypeId.Length, ["area"] = SpecTypeId.Area, ["volume"] = SpecTypeId.Volume, ["angle"] = SpecTypeId.Angle,
         ["number"] = SpecTypeId.Number, ["integer"] = SpecTypeId.Int.Integer, ["text"] = SpecTypeId.String.Text,
         ["yes_no"] = SpecTypeId.Boolean.YesNo, ["material"] = SpecTypeId.Reference.Material,
     };
 
-    private static readonly Dictionary<string, ForgeTypeId> Groups = new Dictionary<string, ForgeTypeId>(StringComparer.OrdinalIgnoreCase)
+    internal static readonly Dictionary<string, ForgeTypeId> Groups = new Dictionary<string, ForgeTypeId>(StringComparer.OrdinalIgnoreCase)
     {
         ["dimensions"] = GroupTypeId.Geometry, ["construction"] = GroupTypeId.Construction, ["data"] = GroupTypeId.Data,
         ["identity_data"] = GroupTypeId.IdentityData, ["materials"] = GroupTypeId.Materials, ["structural"] = GroupTypeId.Structural,
@@ -238,7 +238,7 @@ internal static class FamilyOps
         fm.get_Parameter(name) ?? throw new InvalidOperationException($"no parameter '{name}' in the family");
 
     /// <summary>A value as the engineer gives it, in request units (lengths), m2, m3, degrees; text, numbers, yes / no.</summary>
-    private static void SetValue(Document fdoc, FamilyManager fm, FamilyParameter fp, object v, string where)
+    internal static void SetValue(Document fdoc, FamilyManager fm, FamilyParameter fp, object v, string where)
     {
         if (fp.IsDeterminedByFormula || !string.IsNullOrEmpty(fp.Formula)) throw new InvalidOperationException($"{where}: '{fp.Definition.Name}' is driven by a formula; change the formula instead");
         var spec = fp.Definition.GetDataType();
@@ -269,7 +269,7 @@ internal static class FamilyOps
         }
     }
 
-    private static object Shown(FamilyManager fm, FamilyType t, FamilyParameter fp)
+    internal static object Shown(FamilyManager fm, FamilyType t, FamilyParameter fp)
     {
         if (!t.HasValue(fp)) return null;
         var spec = fp.Definition.GetDataType();

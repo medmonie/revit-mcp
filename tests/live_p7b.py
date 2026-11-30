@@ -1,6 +1,6 @@
 r"""Live test of 0.20.0 (phase 7, second part): numbering, rebar containers in rebar_list, Revit 2027 splices.
 
-  python live_p7b.py task04   reads and DRY RUNS only; refuses unless the active model is 'Revit Task 04...' (Revit 2024)
+  python live_p7b.py task04   reads and DRY RUNS only; refuses unless the active model is 'Revit Task 04...' (Revit 2024 or 2027)
   python live_p7b.py scratch  REAL runs; refuses unless the active model is a new, never saved project. Works in 2024
                               (splices must be refused) and 2027 (splices must work). Close it without saving afterwards.
 
@@ -142,11 +142,14 @@ if MODE == "task04":
         skip("rebar_numbering dry runs", "no numbered rebar partition")
     rl = read("rebar_list (5)", "rebar_list", {"limit": 5}, show=False) or {}
     ids = [b["id"] for b in rl.get("bars", []) if not b.get("system")][:1]
-    if ids:
+    if ids and REVIT < "2027":
         edit("rebar_splice in Revit 2024 (refused)", [{"op": "rebar_splice", "ids": ids, "type": "x", "rules": {"max_length": 6000}}], True,
              expect_error=True, contains="Revit 2027")
         edit("splice_type_create in Revit 2024 (refused)", [{"op": "splice_type_create", "name": "x", "lap_d": 40}], True,
              expect_error=True, contains="Revit 2027")
+    elif ids:
+        # Revit 2027 has the splice API: a splice type as a dry run (the scratch run splices real bars)
+        edit("splice_type_create on Revit 2027 (dry run)", [{"op": "splice_type_create", "name": "MCP Lap 40", "lap_d": 40}], True)
     after = bridge_client.call("get_project_info", connection=connection)
     after = {k: after.get(k) for k in ("title", "path", "hasUnsavedChanges", "counts")}
     out("get_project_info (after)", after)
@@ -154,8 +157,11 @@ if MODE == "task04":
 
 # ============================================================================== scratch: real runs
 elif MODE == "scratch":
-    if info.get("path") or info.get("title", "").startswith(("Revit Task 04", "KTR")):
-        raise SystemExit("scratch mode needs a new, never saved project (no path); nothing edited.")
+    _path = info.get("path") or ""
+    _claude_scratch = "\\RevitMcpScratch\\" in _path and any(d.get("active") and d.get("openedByClaude")
+                                                          for d in bridge_client.call("list_documents", connection=connection).get("documents", []))
+    if (_path and not _claude_scratch) or info.get("title", "").startswith(("Revit Task 04", "KTR")):
+        raise SystemExit("scratch mode needs a new, never saved project or a Claude scratch (model_new); nothing edited.")
     level = (read("levels", "list_levels", {}, show=False) or {}).get("levels", [{}])[0].get("name")
     fnd = (read("foundation types", "list_types", {"category": "foundations"}, show=False) or {}).get("types", [])
     beams = (read("beam types", "list_types", {"category": "beams"}, show=False) or {}).get("types", [])
@@ -249,3 +255,4 @@ else:
 
 print("\nSKIPPED: " + "; ".join(SKIPPED) if SKIPPED else "\nSKIPPED: none", flush=True)
 print("ALL CHECKS AS EXPECTED" if not FAILED else "NOT AS EXPECTED: " + "; ".join(FAILED), flush=True)
+sys.exit(1 if FAILED else 0)

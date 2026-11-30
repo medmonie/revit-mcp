@@ -54,8 +54,12 @@ internal static class RebarOps
         return bar ?? throw new InvalidOperationException("Revit could not create the bar (no matching shape).");
     }
 
-    private static void FixedNumber(Rebar bar, int n, double length) =>
+    /// <summary>n bars over the length; one bar (or no length) stays a single bar (Revit refuses a zero-length set).</summary>
+    private static void FixedNumber(Rebar bar, int n, double length)
+    {
+        if (n <= 1 || length < U.Mm(1)) return;
         bar.GetShapeDrivenAccessor().SetLayoutAsFixedNumber(n, length, true, true, true);
+    }
 
     private static void MaxSpacing(Rebar bar, double spacing, double length) =>
         bar.GetShapeDrivenAccessor().SetLayoutAsMaximumSpacing(spacing, length, true, true, true);
@@ -66,7 +70,7 @@ internal static class RebarOps
     /// still use the full section. With <paramref name="lengthFromJoined"/> the extent along local x is the joined concrete:
     /// a beam's original family geometry is at the family's default length, and its real ends are the support faces.
     /// </summary>
-    private static (XYZ min, XYZ max) LocalBox(Element e, Transform frame, bool lengthFromJoined = false)
+    private static (XYZ min, XYZ max) LocalBox(Element e, Transform frame, bool lengthFromJoined = false, bool useOriginal = true)
     {
         var inv = frame.Inverse;
         var opts = new Options { DetailLevel = ViewDetailLevel.Fine };
@@ -93,7 +97,7 @@ internal static class RebarOps
         var joined = Box(e.get_Geometry(opts), Transform.Identity)
                      ?? throw new InvalidOperationException($"Element {e.Id.Value} has no solid geometry.");
         var (jl, jh) = joined;
-        if (e is FamilyInstance fi && Box(fi.GetOriginalGeometry(opts), fi.GetTransform()) is var orig && orig != null)
+        if (useOriginal && e is FamilyInstance fi && Box(fi.GetOriginalGeometry(opts), fi.GetTransform()) is var orig && orig != null)
         {
             var (ol, oh) = orig.Value;
             // use the original shape only where it overlaps the placed member (guards against odd family coordinates)
@@ -281,7 +285,20 @@ internal static class RebarOps
         {
             var tf = col.GetTotalTransform();
             var f = Frame(tf.Origin, tf.BasisX, tf.BasisY);
-            var (lo, hi) = LocalBox(col, f);
+            bool slanted = false;
+            // a slanted column: local z along its axis, x from the family's x made square to the axis
+            if (col.Location is LocationCurve ccl && ccl.Curve is Line cax)
+            {
+                var z = cax.Direction.Normalize();
+                if (z.Z < 0) z = -z;
+                var x = tf.BasisX - z * z.DotProduct(tf.BasisX);
+                if (x.GetLength() < 1e-6) x = XYZ.BasisX - z * z.DotProduct(XYZ.BasisX);
+                x = x.Normalize();
+                f = Frame(cax.GetEndPoint(0).Z <= cax.GetEndPoint(1).Z ? cax.GetEndPoint(0) : cax.GetEndPoint(1), x, z.CrossProduct(x));
+                slanted = Math.Abs(z.Z) < 0.9999;
+            }
+            // a slanted column's original family geometry is still drawn upright: use the placed shape only
+            var (lo, hi) = LocalBox(col, f, useOriginal: !slanted);
             double dm = Dia(main);
             double off = cover + Dia(tie) + dm / 2;                              // bar centre from the face
             double x0 = lo.X + off, x1 = hi.X - off, y0 = lo.Y + off, y1 = hi.Y - off;
@@ -372,7 +389,8 @@ internal static class RebarOps
             made.Add(new
             {
                 column = col.Id.Value, starterTies, bars = 2 * nx + 2 * Math.Max(0, ny - 2), barType = main.Name,
-                sizeMm = new[] { Mm(hi.X - lo.X), Mm(hi.Y - lo.Y) },
+                sizeMm = new[] { Mm(hi.X - lo.X), Mm(hi.Y - lo.Y) }, lengthAlongAxisMm = Mm(hi.Z - lo.Z),
+                slantDeg = Math.Round(Math.Acos(Math.Min(1, Math.Abs(f.BasisZ.Z))) * 180 / Math.PI, 2),
                 top = top == "lap" ? $"bars continue {Mm(lap)} above the column for the lap with the column above"
                     : top == "bend" ? $"bars bent inward {Mm(Math.Min(leg, Math.Min(x1 - x0, y1 - y0)))} at the top"
                                       + (Math.Min(x1 - x0, y1 - y0) < leg - U.Mm(1) ? $" (bend_leg {Mm(leg)} limited by the column width inside the ties)" : "")
@@ -411,12 +429,19 @@ internal static class RebarOps
         var made = new List<object>();
         foreach (FamilyInstance beam in Hosts(c, p, BuiltInCategory.OST_StructuralFraming, "structural framing member"))
         {
+            if (beam.Location is LocationCurve alc && alc.Curve is Arc arcAxis)
+            {
+                if (ends != "none") throw new ArgumentException($"Beam {beam.Id.Value} is curved: give ends 'none' (bars stop at cover); add end anchorage bars with rebar_from_curves.");
+                if (stockIn != null) throw new ArgumentException($"Beam {beam.Id.Value} is curved: stock_length splitting is for straight beams.");
+                made.Add(CurvedBeam(doc, beam, arcAxis, bottom, top, stirrup, nb, nt, cover, spacing, zone, zoneSpacing));
+                continue;
+            }
             if (!(beam.Location is LocationCurve lc) || !(lc.Curve is Line axis))
-                throw new ArgumentException($"Beam {beam.Id.Value} is not straight; curved beams are not reinforced by this operation.");
-            var d = axis.Direction;
-            if (Math.Abs(d.Z) > 0.01) throw new ArgumentException($"Beam {beam.Id.Value} is sloped; only level beams are supported.");
-            d = new XYZ(d.X, d.Y, 0).Normalize();
-            var f = Frame(axis.GetEndPoint(0), d, XYZ.BasisZ.CrossProduct(d));   // local x along the beam, y across
+                throw new ArgumentException($"Beam {beam.Id.Value} is neither straight nor a circular arc.");
+            // local x along the beam (sloped beams too), y level across it, z perpendicular to both (up)
+            var d = axis.Direction.Normalize();
+            if (Math.Abs(d.Z) > 0.97) throw new ArgumentException($"Beam {beam.Id.Value} is (nearly) vertical; reinforce it as a column.");
+            var f = Frame(axis.GetEndPoint(0), d, XYZ.BasisZ.CrossProduct(d));
             var (lo, hi) = LocalBox(beam, f, lengthFromJoined: true);
             double sOff = cover + Dia(stirrup);
             double ob = sOff + Dia(bottom) / 2, ot = sOff + Dia(top) / 2;
@@ -513,11 +538,91 @@ internal static class RebarOps
             made.Add(new
             {
                 beam = beam.Id.Value, bottom = $"{nb} x {bottom.Name}", top = $"{nt} x {top.Name}", stirrups = st.text,
-                clearSpanMm = Mm(hi.X - lo.X), ends = endText, rebarIds = ids,
+                clearSpanMm = Mm(hi.X - lo.X), ends = endText, rebarIds = ids, slopeDeg = Math.Round(Math.Asin(Math.Abs(d.Z)) * 180 / Math.PI, 2),
                 note = underSlab ? "A slab is joined to this beam. If the slab cuts the beam, the top bars sit in the slab zone and Revit may warn 'Rebar is placed completely outside of its host'; the bars are in the right place." : null,
             });
         }
         return new { beams = made.Count, items = made };
+    }
+
+    /// <summary>
+    /// A curved (circular, level) beam: bottom and top bars as arcs concentric with the beam, spread across its width, from
+    /// cover to cover at its ends; closed stirrups square to the beam at stations along its centreline (closer over the end
+    /// zones when given). The section is the beam's solid in cylindrical coordinates about the arc's centre.
+    /// </summary>
+    private static object CurvedBeam(Document doc, FamilyInstance beam, Arc axis, RebarBarType bottom, RebarBarType top, RebarBarType stirrup,
+                                     int nb, int nt, double cover, double spacing, double zone, double zoneSpacing)
+    {
+        if (Math.Abs(Math.Abs(axis.Normal.Z) - 1) > 1e-6) throw new ArgumentException($"Beam {beam.Id.Value} is curved out of the horizontal; only level curved beams are supported.");
+        var c0 = axis.Center;
+        var refDir = (axis.GetEndPoint(0) - c0); refDir = new XYZ(refDir.X, refDir.Y, 0).Normalize();
+        var normal = XYZ.BasisZ;
+        double Ang(XYZ q) { var v = new XYZ(q.X - c0.X, q.Y - c0.Y, 0); double a = Math.Atan2(refDir.CrossProduct(v.Normalize()).Z, refDir.DotProduct(v.Normalize())); return a; }
+        // which way the arc turns from its start
+        double sweepSign = Ang(axis.Evaluate(0.5, true)) >= 0 ? 1 : -1;
+        double rMin = double.MaxValue, rMax = 0, zMin = double.MaxValue, zMax = double.MinValue, aMin = double.MaxValue, aMax = double.MinValue;
+        var opts = new Options { DetailLevel = ViewDetailLevel.Fine };
+        void Walk(GeometryElement ge)
+        {
+            foreach (var o in ge)
+            {
+                if (o is Solid sd && sd.Volume > 1e-9)
+                    foreach (Edge edge in sd.Edges)
+                        foreach (var q in edge.Tessellate())
+                        {
+                            double r = Math.Sqrt((q.X - c0.X) * (q.X - c0.X) + (q.Y - c0.Y) * (q.Y - c0.Y));
+                            rMin = Math.Min(rMin, r); rMax = Math.Max(rMax, r); zMin = Math.Min(zMin, q.Z); zMax = Math.Max(zMax, q.Z);
+                            double a = Ang(q) * sweepSign;
+                            if (a < -Math.PI / 2) a += 2 * Math.PI;
+                            aMin = Math.Min(aMin, a); aMax = Math.Max(aMax, a);
+                        }
+                else if (o is GeometryInstance gi) Walk(gi.GetInstanceGeometry());
+            }
+        }
+        Walk(beam.get_Geometry(opts));
+        if (rMax <= 0) throw new InvalidOperationException($"Beam {beam.Id.Value} has no solid geometry.");
+        XYZ P(double r, double a, double z) { var dir = Transform.CreateRotation(XYZ.BasisZ, a * sweepSign).OfVector(refDir); return new XYZ(c0.X + dir.X * r, c0.Y + dir.Y * r, z); }
+        double rMid = (rMin + rMax) / 2;
+        var ids = new List<long>();
+        void Layer(RebarBarType t, int n, double z, string what)
+        {
+            double side = cover + Dia(stirrup) + Dia(t) / 2;
+            double r0 = rMin + side, r1 = rMax - side;
+            if (r1 <= r0) throw new ArgumentException($"Beam {beam.Id.Value} is too narrow for the {what} layer.");
+            for (int i = 0; i < n; i++)
+            {
+                double r = n == 1 ? (r0 + r1) / 2 : r0 + (r1 - r0) * i / (n - 1);
+                double a0 = aMin + cover / r, a1 = aMax - cover / r;
+                var arc = Arc.Create(P(r, a0, z), P(r, a1, z), P(r, (a0 + a1) / 2, z));
+                ids.Add(Bar(doc, RebarStyle.Standard, t, beam, normal, new List<Curve> { arc }).Id.Value);
+            }
+        }
+        double so = cover + Dia(stirrup);
+        Layer(bottom, nb, zMin + so + Dia(bottom) / 2, "bottom");
+        Layer(top, nt, zMax - so - Dia(top) / 2, "top");
+        // stirrups at stations along the centreline arc length
+        double ss = cover + Dia(stirrup) / 2;
+        double la = aMin * rMid + ss, lb = aMax * rMid - ss;          // arc length positions
+        var stations = new List<double>();
+        void Run(double from, double to, double step) { if (to < from) return; int k = (int)Math.Floor((to - from) / step + 1e-6); for (int i = 0; i <= k; i++) stations.Add(from + i * step); }
+        bool zoned = zone > U.Mm(1) && zoneSpacing < spacing - U.Mm(1) && lb - la > 2 * zone + 2 * spacing;
+        if (!zoned) Run(la, lb, spacing);
+        else { Run(la, la + zone, zoneSpacing); Run(la + zone + spacing, lb - zone - spacing, spacing); Run(lb - zone, lb, zoneSpacing); }
+        if (stations.Count > 600) throw new ArgumentException($"Beam {beam.Id.Value}: {stations.Count} stirrups at this spacing; give a larger spacing (limit 600 per beam).");
+        foreach (double sPos in stations)
+        {
+            double a = sPos / rMid;
+            var q0 = P(rMin + ss, a, zMin + ss); var q1 = P(rMax - ss, a, zMin + ss); var q2 = P(rMax - ss, a, zMax - ss); var q3 = P(rMin + ss, a, zMax - ss);
+            var tangent = XYZ.BasisZ.CrossProduct(P(1, a, 0) - P(0, a, 0)).Normalize();
+            var ring = new List<Curve> { Line.CreateBound(q0, q1), Line.CreateBound(q1, q2), Line.CreateBound(q2, q3), Line.CreateBound(q3, q0) };
+            ids.Add(Bar(doc, RebarStyle.StirrupTie, stirrup, beam, tangent, ring).Id.Value);
+        }
+        return new
+        {
+            beam = beam.Id.Value, curved = true, radius = U.Out(axis.Radius), bottom = $"{nb} x {bottom.Name}", top = $"{nt} x {top.Name}",
+            stirrups = $"{stations.Count} x {stirrup.Name}" + (zoned ? $" @ {Mm(zoneSpacing)} over {Mm(zone)} at each end, @ {Mm(spacing)} between" : $" @ {Mm(spacing)}") + " (along the centreline)",
+            centrelineLengthMm = Mm((aMax - aMin) * rMid), ends = new[] { "curved beam: bars stop at cover at both ends" }, rebarIds = ids,
+        };
     }
 
     // ---------------------------------------------------------------- footings

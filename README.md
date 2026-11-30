@@ -1,6 +1,6 @@
 # Revit MCP bridge
 
-**Version 0.31 · Autodesk Revit 2027 and 2024 · Windows**
+**Version 0.41 · Autodesk Revit 2027 and 2024 · Windows**
 
 Lets Claude work in the model that is open in Revit on this computer: read it, measure it, check it, and, after you allow
 it once per Revit session, build and fix it. One tool covers modelling, editing, quantity surveying, model QA, CAD to
@@ -59,7 +59,7 @@ the package includes the MCP server as one exe, so no Python, no .NET SDK and no
 3. Start Claude Desktop again.
 4. Start Revit. The first time it asks whether to load the unsigned add-in: choose **Always Load**. A panel
    **Claude MCP** appears on the **Add-Ins** tab.
-5. Open a model and ask: *"Ping Revit and tell me which model is open."* The answer shows the add-in version (0.31.0),
+5. Open a model and ask: *"Ping Revit and tell me which model is open."* The answer shows the add-in version (0.41.0),
    the Revit version, and the active model's `documentId`.
 
 **ChatGPT desktop app.** It shares Codex's settings file (`~/.codex/config.toml`), so the `revit` entry that
@@ -346,6 +346,13 @@ a placed sample and reshapes it, `legend_create` duplicates an existing legend a
 | "Dimension the columns on grid line E in the FF plan, both ways." | `dimension_elements` (outer faces plus grids, chain beyond the elements) |
 | "Spot levels on the slabs and footings." | `spot_elevation` (top face) |
 | "Revision 'IFC issue' on sheets S-201 to S-205, cloud around this area." | `revision_create`, `revision_cloud_create` |
+| "A drawing register: sheet list with number, name, current revision, sorted by number." | `register_schedule_create` (sheet_list, view_list, keynote_legend, note_block; revision_schedule in a title block family) |
+| "Reserve S-301 to S-310 in the register; later give them our title block." | `sheet_placeholder_create`, `sheet_placeholder_convert` |
+| "Revisions P01, P02 ... and C01 ... sequences." | `revision_numbering_create` |
+| "Make an embed plate family: W x H x T parameters, centred, two types, and load it." | `family_create` (planes, labelled / equal dimensions, solids locked to planes, types flexed before loading) |
+| "Reload our Uniclass file / the keynote file." | `keynote_table_load` (assembly_code / keynote) |
+| "Acquire coordinates from the site link." | `shared_coordinates` (acquire / publish / set_position; `confirm` repeats the action) |
+| "Map our beams to IfcBeam and make the client's IFC template active (2027)." | `ifc_template_set` |
 | "Put the three section views and the column schedule on S-301." | `sheet_layout` (rows inside the sheet area; schedules too) |
 | "Title-block fields (Drawn by, Checked by, Status) for all sheets from Excel." | `params_to_excel` / `params_from_excel` with category `sheets` (or `title_blocks`) |
 | "What templates, filters, revisions and scope boxes are in the model?" | `list_documentation` |
@@ -353,6 +360,8 @@ a placed sample and reshapes it, `legend_create` duplicates an existing legend a
 | "Dimension these walls along their 30-degree direction." | `dimension_rotated` (angle 30) |
 | "Angle between grid A and grid 1R." | `dimension_angular` |
 | "Radius of the curved grid and the curved beam." (Revit 2027) | `dimension_radial` |
+| "Arc length of the curved wall between grids C1 and C2." (Revit 2027) | `dimension_arc_length` |
+| "Ordinate dimensions to the columns along grid A." | `dimension_rotated` with `string_type: ordinate` |
 | "Spot coordinates on the corner columns." | `spot_coordinate` |
 
 ### 4.9 Reinforcement
@@ -373,6 +382,14 @@ a placed sample and reshapes it, `legend_create` duplicates an existing legend a
 | "Annotate the bottom bars in Section 1: dimension and tag." | `rebar_annotate` |
 | "Show the rebar numbering and remove the gaps in partition B1." | `list_numbering`, `rebar_numbering` (remove_gaps) |
 | "(Revit 2027) Splice these bars: 12 m maximum, lap 50 Ø." | `splice_type_create` (lap_d 50), `rebar_splice` (rules max_length 12000) |
+| "Reinforce this sloped beam and the curved beam on grid C: 3 T16 bottom, 2 T16 top, R10 @ 150, 40 cover." | `rebar_beam` (bars and stirrups follow a sloped axis; arc bars and stirrups along a curved beam, ends none) |
+| "This slanted column: 3 x 3 T16, R10 ties @ 200." | `rebar_column` (bars along the column's axis); slanted columns by `column_create` with `slanted` |
+| "Bending details of these bar sets on the drafting view, 600 mm apart." | `bending_detail_place` (`at`, `step`) |
+| "Shape 21 bars, 1200 x 400 box, at 200 along the wall." | `rebar_from_shape` (origin, x_vector, y_vector, spacing, length) |
+| "Make the slab's path reinforcement into normal bar sets so I can mark them." | `reinforcement_to_bars` |
+| "Tag these bars like that tag; move the tag heads 300 mm up." | `tag_by_example` (2027), `tag_edit` (`dy`) |
+| "Bars along these points in the transfer beam / a spiral in this column." | `rebar_from_curves` (planar sets with count or spacing; non-planar bars as free form) |
+| "(Revit 2027) Crank these bars 1:10 at both ends; number rebar with a new schema." | `crank_type_create`, `rebar_crank_set`, `numbering_schema_create` |
 | "BBS of everything on the GF to Excel." | `bbs_report` |
 
 **No design.** The reinforcement operations place the reinforcement you specify; they do not design it. Every
@@ -392,7 +409,11 @@ geometry; cover is to the outer face of the outermost bar. Review the bars in a 
 | "Drop this slab corner by 50 mm for the drain." | `slab_shape` (move or add points) |
 | "Joists at 600 mm in this bay, spanning north-south." | `beam_system_create` |
 | "X-braces between grids 3 and 4 from GF to L1." | `brace_create` |
-| "Piles under the pile caps." | `footing_create` / `family_place` with the pile and pile-cap families |
+| "Two-pile caps at these points, HP piles at ±450 mm, 75 mm into the cap." | `pile_cap_create` (caps, piles in the cap's axes, pile top = cap bottom + embedment; column-type piles with a length) |
+| "Attach these columns' tops to the slab above." | `column_attach` (top / base, cut, justification; `remove` detaches) |
+| "Attach these walls' tops to the floor above (Revit 2027)." | `wall_attach` (before / after per wall) |
+| "Section sizes and properties of the steel beams we use." | `section_properties` (`used_only`) |
+| "Mark every clash from that link check in the model." | `link_clashes`, then `marker_create` with its clash list (`replace` to refresh) |
 | "Flip these doors / this wall." | `flip` (facing, hand, work plane, wall orientation) |
 | "Don't let this beam join at its end; extend it 150 mm past the start." | `end_join` (allow false; extension) |
 | "Put the embed plate family on the side face of beam 1723276 at these points." | `family_place_hosted` (host face, or a level / reference plane) |
@@ -407,6 +428,8 @@ geometry; cover is to the outer face of the outermost bar. Review the bars in a 
 | "WC and basin at these points, then a 110 mm soil pipe from the WC at 2 % fall to the stack." | `mep_fixture_place`, then `mep_route` with `from` {element, classification: Sanitary} and `slope` 2 |
 | "Double sockets on wall 4521 of the architecture link at 300 mm; circuit them on DB-1, 20 A, 'Sockets L1'." | `mep_fixture_place` with `walls` and `wall_link`, then `electrical_circuit_create` |
 | "Which panels and circuits are there, their loads, and which devices are on no circuit?" | `electrical_circuits` |
+| "Show panel PP-B1-G's schedule: spares, spaces and phase balance." | `panel_schedule_data` |
+| "Which panel feeds which, from SMDB down?" | `electrical_circuits` (panelTree) |
 | "A cable tray along this path, teed into the main tray." | `mep_route` with `kind` cable_tray and `to_main` (or `mep_connect`) |
 | "MEP quantities to Excel: lengths by system, size and type, fittings, insulation, circuits." | `mep_report` with `path` |
 
@@ -449,7 +472,7 @@ geometry; cover is to the outer face of the outermost bar. Review the bars in a 
 
 ## 5. Feature reference
 
-One tool, `revit(action, params)`: 83 read actions, 10 server actions, 4 worksharing actions and 184 edit operations inside the single `edit`
+One tool, `revit(action, params)`: 89 read actions, 10 server actions, 4 worksharing actions and 233 edit operations inside the single `edit`
 action. Parameters for every one: [docs/ACTIONS.md](docs/ACTIONS.md).
 
 ### 5.1 Read actions (never change the model)
@@ -486,10 +509,12 @@ action. Parameters for every one: [docs/ACTIONS.md](docs/ACTIONS.md).
 | MEP | `mep_systems`, `mep_quantities` | Systems; run lengths by size / type / system; fittings and equipment counts |
 | Spaces, analysis | `list_spaces` | Rooms, areas, spaces: area, volume, unplaced / not enclosed |
 | | `analytical_model`, `list_loads` | Analytical members / panels, releases; load cases, combinations, loads |
-| | `steel_connections` | Steel connections: type, members, approval |
+| | `steel_connections` | Steel connections: type, members, approval; connection and approval types loaded |
+| | `paths_of_travel`, `coordination_models` | Paths of travel and their lengths; Navisworks coordination models (2027) |
 | MEP / HVAC checks | `mep_flow`, `mep_connectivity`, `air_terminals` | Revit's flow / velocity / friction / pressure drop with limits you give; open ends and elements in no system; terminals vs space airflow |
 | | `mep_insulation` | Insulation and lining per duct / pipe / fitting / accessory: type, thickness, totals by type, elements with none |
-| | `electrical_circuits` | Panels, circuits and their loads as Revit computes them; loads on no circuit |
+| | `electrical_circuits` | Panels, circuits and their loads (per phase) as Revit computes them; the panel feed tree; loads on no circuit |
+| | `electrical_wires`, `panel_schedule_data`, `electrical_settings` | Wires by type and view; panel schedule slots, spares / spaces and phase totals; voltages, distribution systems, wire types, load classifications, demand factors, circuit naming |
 | Documents | `list_documents`, `model_files` | Open models (document_id to read any of them); file facts of a folder without opening |
 | | `model_open`, `model_close`, `model_new` | Open (workshared always detached), close what Claude opened, new scratch project; never saves |
 | | `batch_read` | One read over many files: open in the background, read, close without saving |
@@ -499,6 +524,7 @@ action. Parameters for every one: [docs/ACTIONS.md](docs/ACTIONS.md).
 | | `list_reinforcement_types` | Bar, hook, path / area / fabric, fabric sheet and wire, coupler and rebar annotation types |
 | | `list_schedules`, `get_schedule_data` | Schedules, and the rows of one as displayed |
 | Model QA | `check_materials` | Missing, default or wrongly named materials; steel with a non-metal material |
+| Structure | `section_properties` | Section shape, dimensions and properties of framing / column types |
 | Architecture | `type_layers`, `room_finishes`, `arch_qa` | Layers of wall / floor / roof / ceiling types; finishes and measured floor, ceiling and net wall areas per room with its doors and windows; room, door and window QA |
 | | `find_overlaps` | Measured overlap pairs and direct coincidence or containment evidence |
 | | `check_names` | Names outside a naming convention (views, sheets, types, levels, grids, materials, families) |
@@ -542,13 +568,23 @@ action. Parameters for every one: [docs/ACTIONS.md](docs/ACTIONS.md).
 | | `wall_create` | Straight or curved walls, to a top level or by height |
 | | `floor_create` | Floor, structural slab or foundation slab from a boundary, with openings; sloped with a slope arrow |
 | | `footing_create`, `wall_foundation_create` | Isolated footings; strip foundations under walls |
-| | `family_place` | Any level-based family at points |
+| | `pile_cap_create` | Pile caps at points with the piles under each (foundation or column piles), from the engineer's layout |
+| | `column_attach`, `wall_attach` (2027) | Attach column / wall tops or bases to beams, floors, roofs; detach |
+| | `truss_create` | Trusses of a loaded truss type along lines |
+| | `marker_create` | DirectShape markers at points (clash lists), boxes, or a triangle mesh |
+| | `family_place` | Any family at points: level-based, wall-based in a host wall, face-based on a host face |
 | Modelling | `slab_shape`, `beam_system_create`, `brace_create` | Slab shape points; beam systems at a spacing; braces between 3D points |
 | Documentation | `filter_create`, `filter_apply`, `color_by_parameter`, `graphics_override` | View filters and overrides; colour by parameter with a legend; hide / halftone |
 | | `view_template_create`, `view_template_apply` | View templates |
 | | `dimension_elements`, `spot_elevation` | Chain dimensions through element faces and grids; spot elevations on top faces |
 | | `revision_create`, `revision_cloud_create`, `sheet_layout` | Revisions on sheets, clouds; several views and schedules on one sheet |
-| Reinforcement | `rebar_column`, `rebar_beam`, `rebar_footing`, `rebar_area`, `path_reinforcement`, `fabric_area`, `fabric_sheet_place`, `rebar_hooks`, `coupler_place`, `rebar_annotate`, `rebar_numbering`, `splice_type_create` and `rebar_splice` (2027) | Column bars (laps, top bends, footing feet) and zoned ties; beam bars anchored into supports, lapped past stock length, zoned stirrups; footing meshes with optional U bars; slab area reinforcement. All values from the engineer (no defaults, no code checks) |
+| | `register_schedule_create`, `sheet_placeholder_create`, `sheet_placeholder_convert`, `revision_numbering_create` | Drawing registers (sheet / view lists, keynote legend, note block; revision schedule in a title block family); placeholder sheets; revision sequences |
+| | `keynote_table_load`, `shared_coordinates`, `ifc_template_set` (2027) | Keynote / classification files; acquire / publish coordinates, project position; IFC category / parameter templates |
+| Reinforcement | `rebar_column`, `rebar_beam`, `rebar_footing`, `rebar_area`, `path_reinforcement`, `fabric_area`, `fabric_sheet_place`, `rebar_hooks`, `coupler_place`, `rebar_annotate`, `rebar_numbering`, `splice_type_create` and `rebar_splice` (2027) | Column bars (laps, top bends, footing feet) and zoned ties, slanted columns too; beam bars anchored into supports, lapped past stock length, zoned stirrups, sloped and curved beams too; footing meshes with optional U bars; slab area reinforcement. All values from the engineer (no defaults, no code checks) |
+| | `rebar_from_curves` | Bars along the engineer's centrelines in any host: planar sets (count or spacing) or free-form bars |
+| | `rebar_from_shape`, `reinforcement_to_bars`, `rebar_split` (2027) | Bars of a named shape fitted into a box, as sets; area / path systems to editable sets; split a set by bar positions |
+| | `bending_detail_place`, `tag_edit`, `tag_by_example` (2027) | Bending details of bars in a view; tag heads, leaders, elbows, free ends; tags copied from an example |
+| | `crank_type_create`, `rebar_crank_set`, `numbering_schema_create` (2027) | Crank types and cranks on bar ends (refused where Revit cannot form them); numbering schemas into a parameter, chosen by a view filter |
 | From CAD | `columns_from_cad` | Columns from outlines, typed by size, rotated, missing sizes created |
 | | `grids_from_cad` | Grids from grid lines |
 | | `beams_from_cad`, `walls_from_cad` | Beams / walls from pairs of edge lines or concentric arcs, typed by width |
@@ -559,6 +595,7 @@ action. Parameters for every one: [docs/ACTIONS.md](docs/ACTIONS.md).
 | | `join`, `unjoin`, `switch_join_order` | Geometry joins for chosen pairs |
 | | `join_overlaps` | Join measured pairs when both elements meet the filters. Coincidence, containment and failed measurements go to review. |
 | | `family_load` | Load an .rfa file |
+| | `family_create` | New parametric family from a spec (any template, wall- / face-based too): reference planes, labelled / equal dimensions, extrusions, revolutions, blends, sweeps and voids locked to the planes, visibility and material parameters, nested families, size tables, openings on a hosted template's host, types; flexed on every type, then saved and loaded |
 | | `flip`, `end_join` | Flip facing / hand / work plane / wall; allow or disallow end joins, framing end extensions |
 | | `family_place_hosted` | Face-based families on a host face; work-plane-based families on a level or reference plane |
 | Groups and assemblies | `group_create`, `group_place`, `ungroup` | Model / detail groups; place model groups at points; ungroup |
@@ -574,7 +611,7 @@ action. Parameters for every one: [docs/ACTIONS.md](docs/ACTIONS.md).
 | | `sheet_create`, `viewport_place`, `schedule_create` | Sheets, viewports, schedules |
 | | `tag_elements`, `dimension_grids`, `text_note_create`, `model_lines_create` | Tags, grid chain dimensions, notes, model lines and arcs |
 | | `schedule_set` | Schedule filters, sorting / grouping, itemize, totals, headings, hidden fields, number formats |
-| | `dimension_rotated`, `dimension_angular`, `dimension_radial`, `spot_coordinate` | Dimensions along any direction; angles; radius / diameter (2027); spot coordinates |
+| | `dimension_rotated`, `dimension_angular`, `dimension_radial`, `dimension_arc_length`, `spot_coordinate` | Dimensions along any direction (continuous, baseline or ordinate strings); angles; radius / diameter and arc length (2027); spot coordinates |
 | Drafting and detailing | `drafting_view_create`, `callout_create`, `view_duplicate`, `view_set` | Drafting views; callouts; duplicates (plain, with detailing, dependent); scale, detail level, crop, view range |
 | | `detail_lines_create`, `region_create` | Lines, arcs and polylines with a line style; filled and masking regions (polygons, holes, circles) |
 | | `detail_component_place`, `detail_group_place` | Detail components at points or along lines; detail groups (active view) |
@@ -590,7 +627,11 @@ action. Parameters for every one: [docs/ACTIONS.md](docs/ACTIONS.md).
 | | `sleeve_place` | Sleeves of a given type at crossings (host or link), sized from the engineer's values or measured lengths plus clearance |
 | | `mep_fixture_place` | Plumbing fixtures, sprinklers, electrical / lighting / low-voltage devices at points: level, ceiling plane or wall face (host or link); optionally connected to a main |
 | | `electrical_circuit_create`, `electrical_circuit_edit`, `electrical_panel_set` | Circuits from the engineer's list (loads, panel, rating, load name); change them; panel distribution system and name |
+| | `panel_schedule_create`, `panel_schedule_edit` | Panel schedules from a template, placed on a sheet; spares, spaces, locked and moved slots |
+| | `wire_create`, `circuit_path_set` | Wires between devices in plan views; circuit path mode / custom path for circuit lengths |
+| | `load_classification_set`, `demand_factor_set`, `electrical_settings_add` | Load classifications and demand factors with the engineer's values; voltage types and distribution systems |
 | MEP | `mep_run_create` | Straight ducts, pipes, cable trays and conduits between points with given types, systems and sizes |
+| | `mep_flex_create`, `mep_placeholder_create`, `mep_placeholder_convert` | Flex ducts / pipes through points, connected to terminals or open ends; duct / pipe placeholders for early layout and their conversion with fittings |
 | Rooms and spaces | `room_create`, `room_separation` | Rooms or spaces at points (names, numbers) or in every enclosed region; separation lines |
 | Architecture | `door_window_place` | Doors and windows in walls at a point or a distance along the wall; sill / head height, flips, mark |
 | | `layered_type_create` | Wall, floor, roof and ceiling types from given layers (function, material, thickness, core) |
@@ -599,6 +640,11 @@ action. Parameters for every one: [docs/ACTIONS.md](docs/ACTIONS.md).
 | | `curtain_grid_set` | Curtain wall grid lines along / up the wall, mullions on them, panel types at points |
 | | `stairs_create`, `railing_create` | Stairs from risers, tread, width and runs with landings and railings; railings along a path or on stairs |
 | | `slab_edge_create`, `wall_sweep_create`, `toposolid_create` | Slab edges on a floor's top edges; wall sweeps and reveals; toposolids from survey points |
+| | `toposolid_subdivision_create`, `building_pad_create`, `property_line_create` | Toposolid sub-divisions; building pads; property lines (2027) |
+| | `roof_edge_create`, `roof_extrusion_create`, `curtain_system_create` | Fascias and gutters on roof eaves; extrusion roofs; curtain systems on mass faces |
+| | `sketch_edit`, `scope_box_assign`, `path_of_travel_create`, `fill_pattern_create` | Replace an element's sketch; scope boxes on views and grids; paths of travel; fill patterns |
+| Steel | `steel_connection_create`, `steel_connection_edit` | Steel connections of the engineer's chosen types between members; type, approval, members |
+| Coordination | `coordination_model_link`, `coordination_model_manage`, `coordination_model_override` | Revit 2027: link, reload, unload Navisworks NWC / NWD; visibility, colour, transparency per view |
 | Analytical model and loads | `analytical_member_create`, `analytical_panel_create` | Analytical members and panels, associated with physical elements |
 | | `load_case_create`, `load_combination_create`, `load_place` | Load cases; combinations from given factors; point, line and area loads with given values on analytical elements |
 | Links | `cad_link`, `revit_link`, `link_reload`, `link_unload`, `link_set` | Link or import DWG / DXF; link a Revit model; reload (also from another file), unload, pin, overlay / attachment, path type |
@@ -629,7 +675,7 @@ Compare the result with the drawing before building on it: `cad_columns` and `pr
 | Not possible (yet) | What to do instead |
 |---|---|
 | Reinforce curved or sloped beams, irregular members; Revit 2027 cranks and new numbering schemas | Model them in Revit; `rebar_list` / `bbs_report` include every bar. |
-| Radial / diameter dimensions in Revit 2024; spot slopes | The 2024 API has no call to create radial dimensions (`dimension_radial` works in 2027); no Revit version can create spot slopes through the API. Place them in Revit. |
+| Radial / diameter and arc length dimensions in Revit 2024; spot slopes | The 2024 API has no call to create radial or arc length dimensions (`dimension_radial` and `dimension_arc_length` work in 2027); no Revit version can create spot slopes through the API. Place them in Revit. |
 | DGN without a DGN setup or seed file; gbXML of a model without a usable energy model | `export_dgn` needs a DGN setup saved in the model or `seed`; `export_gbxml` failed live on a bare test project (no compatible energy analysis model). Set them up in Revit, or export from Revit. |
 | Appearance assets other than Generic, or properties beyond the render colour | `material_asset_set` changes the Generic diffuse colour; edit other appearance properties in the Material Browser. |
 | Repeating details or legends from nothing | Revit's API has no create method. Legends: `legend_create` duplicates an existing one (copy one in first if the model has none). Repeating details: `repeating_detail_place` copies a placed sample (this model or another open one), or `detail_component_place` with `along` repeats a component. |

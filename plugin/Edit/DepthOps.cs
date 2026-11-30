@@ -23,6 +23,7 @@ internal static class DepthOps
         ops["dimension_rotated"] = DimensionRotated;
         ops["dimension_angular"] = DimensionAngular;
         ops["dimension_radial"] = DimensionRadial;
+        ops["dimension_arc_length"] = DimensionArcLength;
         ops["spot_coordinate"] = SpotCoordinate;
     }
 
@@ -639,6 +640,64 @@ internal static class DepthOps
         }
         if (made.Count == 0) throw new ArgumentException("Nothing to dimension: " + string.Join("; ", skipped.Take(5)));
         return new { view = view.Name, kind = diameter ? "diameter" : "radius", created = made.Count, dimensions = made, skipped };
+#endif
+    }
+
+    /// <summary>Arc length dimension along an arc line, arc grid or curved wall, between its ends or the straight
+    /// grids / reference planes / lines named in 'between'. The dimension arc is concentric, 'offset' outside the arc.</summary>
+    private static object DimensionArcLength(EditContext c, Obj p)
+    {
+#if REVIT2024
+        throw new InvalidOperationException("Revit 2024's API cannot create arc length dimensions (ArcLengthDimension.Create arrived later). Use Revit 2027, or place them by hand.");
+#else
+        var doc = c.Doc;
+        var view = Find.ViewOrActive(doc, p);
+        if (!(view is ViewPlan) && !(view is ViewDrafting)) throw new ArgumentException("dimension_arc_length works in plan and drafting views ('view').");
+        var e = Find.Elem(doc, NeedId(p, "arc"));
+        Arc arc; Reference arcRef; var ends = new List<Reference>();
+        switch (e)
+        {
+            case CurveElement ce when ce.GeometryCurve is Arc a:
+                arc = a; arcRef = a.Reference;
+                ends.Add(a.GetEndPointReference(0)); ends.Add(a.GetEndPointReference(1));
+                break;
+            case Grid g when g.Curve is Arc ga:
+                arc = ga; arcRef = new Reference(g);
+                break;
+            case Wall w when w.Location is LocationCurve wl && wl.Curve is Arc wa:
+                arc = wa;
+                // the wall's curved exterior face is the arc reference; its end faces bound the dimension
+                arcRef = null;
+                var geo = w.get_Geometry(new Options { ComputeReferences = true, View = view });
+                if (geo != null)
+                    foreach (var o in geo)
+                        if (o is Solid sd)
+                            foreach (Face f in sd.Faces)
+                            {
+                                if (f is CylindricalFace && arcRef == null && f.Reference != null) arcRef = f.Reference;
+                                else if (f is PlanarFace pf && Math.Abs(pf.FaceNormal.Z) < 1e-6 && f.Reference != null
+                                         && (Math.Abs(pf.FaceNormal.DotProduct(wa.ComputeDerivatives(0, true).BasisX.Normalize())) > 0.99
+                                             || Math.Abs(pf.FaceNormal.DotProduct(wa.ComputeDerivatives(1, true).BasisX.Normalize())) > 0.99))
+                                    ends.Add(f.Reference); // the end faces: square to the wall's arc at its ends
+                            }
+                if (arcRef == null) throw new ArgumentException($"Wall {w.Id.Value}: no curved face found in this view.");
+                break;
+            default: throw new ArgumentException("'arc' must be an arc model / detail line, an arc grid or a curved wall.");
+        }
+        if (Has(p, "between"))
+        {
+            ends.Clear();
+            foreach (var spec in StrList(p, "between", 20)) ends.Add(LinearRef(doc, spec).r);
+        }
+        if (ends.Count < 2) throw new ArgumentException("Give 'between': at least two straight grids, reference planes or lines crossing the arc.");
+        double off = U.LenMm(p, "offset", 1000);
+        double z = view.GenLevel?.ProjectElevation ?? arc.Center.Z;
+        var ctr = new XYZ(arc.Center.X, arc.Center.Y, z);
+        var dimArc = Arc.Create(ctr, arc.Radius + off, arc.GetEndParameter(0), arc.GetEndParameter(1), arc.XDirection, arc.YDirection);
+        var dim = ArcLengthDimension.Create(doc, view, dimArc, arcRef, ends);
+        return new { id = dim.Id.Value, view = view.Name, arc = e.Id.Value, references = ends.Count, radius = U.Out(arc.Radius),
+                     arcLength = U.Out(arc.Length), value = dim.Value.HasValue ? U.Out(dim.Value.Value) : (double?)null,
+                     note = "offset defaults to 1000 mm outside the arc (a drawing convention)." };
 #endif
     }
 

@@ -8,11 +8,103 @@
    (all its settings files, 6.x included) and to Codex. Your other servers and your own `revit` settings are kept; each
    settings file is backed up first.
 3. Start Claude Desktop, start Revit, choose **Always Load** when asked, open a model and ask
-   *"Ping Revit and tell me which model is open."* (it shows 0.31.0).
+   *"Ping Revit and tell me which model is open."* (it shows 0.41.1).
 
 ChatGPT desktop shares the Codex settings (`~/.codex/config.toml`), so it gets the `revit` server from the same install
 (tool timeout 3600 s, startup 30 s). Uninstall: `uninstall.bat` from the same zip.
 Full guide: [README](https://github.com/medmonie/revit-mcp#readme).
+
+## New in 0.41.0 (89 read actions, 233 edit operations)
+
+**Architecture:** building pads, property lines (Revit 2027), toposolid sub-divisions, fascias and gutters on roof eaves,
+extrusion roofs, curtain systems on mass faces, editing an existing floor / roof / ceiling sketch, scope boxes on views and
+grids, paths of travel (egress routes) and fill patterns; stacked walls from stacked wall types.
+**Steel connections:** place connections of the types you choose between members, change their type, approval and members.
+**Navisworks (Revit 2027):** link NWC / NWD files, reload or unload them, and colour, hide or fade them per view.
+
+## New in 0.40.0 (87 read actions, 218 edit operations)
+
+Electrical work, from a review of a real electrical model; tested live on Revit 2024 and 2027.
+
+**Read:** wires (`electrical_wires`), panel schedule slots, spares / spaces and phase totals (`panel_schedule_data`), voltages,
+distribution systems, wire types, load classifications and demand factors (`electrical_settings`); `electrical_circuits` now
+gives per-phase loads and which panel feeds which; `list_sheets` shows the schedules and panel schedules on each sheet.
+**Edit:** wires between devices (`wire_create`), panel schedule spares / spaces / locks / moves (`panel_schedule_edit`),
+load classifications and demand factors with the engineer's values, circuit path modes, voltage types and distribution systems.
+
+## New in 0.39.0 (84 read actions, 212 edit operations)
+
+Roadmap phase 23 (MEP part), tested live on Revit 2024 and 2027.
+
+**Flex runs:** `mep_flex_create` draws flex ducts and flex pipes through points, connected to a terminal or an open run end.
+**Placeholders:** `mep_placeholder_create` lays out single-line duct / pipe placeholders; `mep_placeholder_convert` turns them
+into real runs with the fittings of the type's routing preferences.
+**Panel schedules:** `panel_schedule_create` makes a schedule per panel from a template and can place them on a sheet.
+
+## New in 0.38.0 (84 read actions, 208 edit operations)
+
+Roadmap phase 20 complete, tested live on Revit 2024 and 2027.
+
+**Dimensions:** `string_type: ordinate` (or baseline) on `dimension_elements` and `dimension_rotated` makes ordinate and
+baseline strings, creating the dimension type copy when the model has none. `dimension_arc_length` (Revit 2027) dimensions arcs
+and curved walls.
+**Coordinates:** acquire and publish now tested on a real linked model; publish reports where the link's location moved.
+
+## New in 0.37.0 (84 read actions, 207 edit operations)
+
+Roadmap phase 22 (family creation) complete, tested live on Revit 2024 and 2027.
+
+**More family geometry:** `family_create` adds sweeps along a sketched path, solids shown or hidden by a yes / no parameter,
+nested families with linked parameters, size tables from CSV files, and wall- or face-based templates with openings that cut
+the wall or floor the family is placed on. `family_place` places hosted families on a wall or on a face (`host`, `side`).
+
+## New in 0.36.0 (84 read actions, 207 edit operations)
+
+Roadmap phase 22 (family creation) complete for parametric solids, tested live on Revit 2024 and 2027.
+
+**Families from a spec:** `family_create` builds a family the way a modeller would: your template, named reference planes,
+parameters and formulas, dimensions labelled with parameters (or equal), extrusions, revolutions and blends (solid or void)
+locked to the planes, material parameters and types. Every type is flexed before the family is saved and loaded; a type that
+does not follow its values stops the load.
+
+## New in 0.35.0 (84 read actions, 206 edit operations)
+
+Roadmap phase 20 (deliverables and ISO 19650 information) complete, tested live on Revit 2024 and 2027.
+
+**Registers:** `register_schedule_create` makes sheet lists, view lists, keynote legends and note blocks with your fields.
+**Sheets and revisions:** placeholder sheets for the register (`sheet_placeholder_create`, then `sheet_placeholder_convert`
+with a title block) and revision numbering sequences. **Data files:** `keynote_table_load` loads or reloads the keynote or
+classification file. **Coordinates:** `shared_coordinates` acquires, publishes or sets the project position, each confirmed
+by repeating the action. **IFC (Revit 2027):** `ifc_template_set` maps categories to IFC entities and switches property sets.
+
+## New in 0.34.0 (84 read actions, 199 edit operations)
+
+Roadmap phase 19 (rebar shop drawings) complete, tested live on Revit 2024 and 2027.
+
+**Bars from shapes:** `rebar_from_shape` places a named rebar shape fitted to a box you give, as single bars or sets.
+**Editable sets:** `reinforcement_to_bars` turns area / path reinforcement into ordinary sets; `rebar_split` cuts a set
+(Revit 2027). **Drawings:** `bending_detail_place` puts bending details of bars in a section or plan; `tag_edit` moves tag
+heads and sets leaders and elbows; `tag_by_example` copies a tag to other elements (Revit 2027).
+
+## New in 0.33.0 (84 read actions, 193 edit operations)
+
+Roadmap phase 11 complete, tested live on Revit 2024 and 2027.
+
+**Pile caps:** `pile_cap_create` places caps and the piles under them from your layout (pile top at the cap's bottom face
+plus your embedment; column-type piles with a length). **Attachment:** `column_attach` (tops / bases to beams, floors,
+roofs; detach) and `wall_attach` (Revit 2027). **Sections:** `section_properties` reads section shapes, dimensions and
+properties. **Trusses:** `truss_create`. **Markers:** `marker_create` puts DirectShape spheres at a clash list, boxes or a
+mesh in the model, named so they can be replaced.
+
+## New in 0.32.0 (83 read actions, 188 edit operations)
+
+Roadmap phase 7 (reinforcement) complete, tested live on Revit 2024 and 2027.
+
+**Sloped, curved and slanted members:** beam bars and stirrups follow a sloped beam's axis; curved beams get arc bars and
+stirrups along the arc; slanted columns are reinforced along their axis (and can be placed with column_create).
+**Irregular members:** `rebar_from_curves` puts bars along your own centrelines: planar sets or free-form bars.
+**Revit 2027:** crank types and cranks on bar ends (refused, with the reason, where Revit cannot form them) and numbering
+schemas. Fixed: a face with a single middle bar no longer fails.
 
 ## New in 0.31.0 (83 read actions, 184 edit operations)
 

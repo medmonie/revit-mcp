@@ -18,7 +18,7 @@ internal static class MepOps
         ops["mep_system_remove"] = SystemRemove;
     }
 
-    private static T Pick<T>(Document doc, string spec, string what) where T : Element
+    internal static T Pick<T>(Document doc, string spec, string what) where T : Element
     {
         var all = new FilteredElementCollector(doc).OfClass(typeof(T)).Cast<T>().ToList();
         if (all.Count == 0) throw new ArgumentException($"This model has no {what}. Load or transfer one first.");
@@ -27,7 +27,7 @@ internal static class MepOps
             ?? throw new ArgumentException($"No {what} '{spec}'. Available: {string.Join(", ", all.Select(x => x.Name).Take(30))}.");
     }
 
-    private static void SetSize(EditContext c, Element e, string bip, double? value)
+    internal static void SetSize(EditContext c, Element e, string bip, double? value)
     {
         if (value is double v)
         {

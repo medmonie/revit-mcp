@@ -23,7 +23,7 @@ internal static class ElectricalOps
     };
 
     /// <summary>A panel by element id or by its panel name.</summary>
-    private static FamilyInstance Panel(EditContext c, string spec, string what)
+    internal static FamilyInstance Panel(EditContext c, string spec, string what)
     {
         var doc = c.Doc;
         var panels = new FilteredElementCollector(doc).OfCategory(BuiltInCategory.OST_ElectricalEquipment).WhereElementIsNotElementType()

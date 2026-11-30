@@ -1,5 +1,202 @@
 # Changelog
 
+
+## 0.41.1 - 2026-11-30
+- steel_connection_create / _edit: an unknown connection type now lists the 8 closest names (by shared words) and the
+  number of types in the model, instead of up to 60 names; the steel_connections read lists them all.
+
+## 0.41.0 - 2026-11-30
+
+Roadmap phase 23 (architecture), phase 14 (steel connections) and phase 21 (Navisworks coordination models, Revit 2027).
+Tested live in a scratch project (never saved) on Revit 2024 and Revit 2027 (tests/live_v041.py, all checks as expected).
+steel_connection_create / _edit checked as dry runs on a steel model in Revit 2024 (tests/live_v041_steel.py: approval and
+code check, type change, generic and typed create, refusals; model unchanged, nothing saved).
+Not yet run live: stacked walls and building pads (the scratch template has neither type), linking a real NWC / NWD.
+89 read actions, 233 edit operations.
+
+- Architecture: building_pad_create, property_line_create (2027), toposolid_subdivision_create (type on 2027),
+  roof_edge_create (fascia / gutter on eaves or nearest edges), roof_extrusion_create (profile in a vertical plane, a
+  reference plane made for it), curtain_system_create (faces of a mass / generic model), sketch_edit (SketchEditScope after
+  the commit), scope_box_assign (views and datums; none clears), path_of_travel_create and the paths_of_travel read,
+  fill_pattern_create (hatch / crosshatch). wall_create reports stacked wall members for stacked types.
+- Steel connections: steel_connection_create (types loaded in the model, or generic; approval), steel_connection_edit
+  (type, approval, members, the engineer's code check result); steel_connections lists the connection and approval types.
+  Plates, bolts and welds are not built: they need the Advance Steel libraries.
+- Coordination models (Revit 2027; Revit 2024 refuses): coordination_model_link (.nwc / .nwd, shared or origin),
+  coordination_model_manage (reload, reload_from, unload), coordination_model_override (visibility, colour per model or
+  category, transparency), coordination_models read.
+- Not possible (no API): creating scope boxes, editing a stacked wall type's layout, property lines in Revit 2024.
+
+## 0.40.0 - 2026-11-29
+
+Roadmap phase 23, electrical block, from Mohamed's review of the Task 03 electrical model (Oasis International Academy,
+E2126). Tested live in a throwaway copy of that model (copied to tests\results, opened, edited, closed without saving) on
+Revit 2024 and Revit 2027 (tests/live_v040.py, 20 checks each). 87 read actions, 218 edit operations.
+
+- New reads: electrical_wires (type, arc / chamfer, view, circuit and panel, conductors, length; totals by type and view),
+  panel_schedule_data (per slot: circuit / spare / space / empty, locked, poles, rating, per-phase VA; counts, phase
+  totals, summary; all cells on request), electrical_settings (voltage types, distribution systems, wire types, load
+  classifications with demand factors, demand factor tables, circuit naming, defaults).
+- electrical_circuits: load per phase (VA) and path mode per circuit; fedFrom / feeds per panel and the panel feed tree.
+- list_sheets: the schedules and panel schedules placed on each sheet (sheet instances, not viewports).
+- New edits: wire_create (between two elements' connectors in a plan view; tries the plan heights Revit accepts),
+  panel_schedule_edit (add / remove spare and space, lock / unlock, move, renumber, by slot number),
+  load_classification_set, demand_factor_set (constant or table rules; factor as a ratio, load ranges in VA),
+  circuit_path_set (all devices / farthest device / custom path, offset), electrical_settings_add (voltage types,
+  distribution systems).
+- Findings: Revit locks spares and spaces by default (unlock before removing); a wire joined to a circuit takes the
+  circuit's conductors; Revit 2027 opens the 2024 Task 03 copy with 23 upgrade warnings (no errors).
+
+## 0.39.0 - 2026-11-29
+
+Roadmap phase 23, MEP part. Tested live in the detached KTR15 HV and E copies (opened, edited, closed without saving,
+never synced) on Revit 2027 and Revit 2024 (tests/live_v039.py, 12 checks each). 212 edit operations.
+
+- mep_flex_create: a flex duct or flex pipe through points (FlexDuct / FlexPipe.Create), with the type, system and
+  size given (round: diameter; rectangular flex ducts: width / height); from / to start or end it on an element's open
+  connector, leaving along the connector's direction, and connect it.
+- mep_placeholder_create: duct / pipe placeholders along a path (consecutive segments joined at elbows with
+  Connect*PlaceholdersAtElbow) or as separate runs.
+- mep_placeholder_convert: placeholders (ids, or all) converted by MechanicalUtils / PlumbingUtils into ducts and
+  pipes with the fittings of each type's routing preferences; reports the fittings made.
+- panel_schedule_create: one panel schedule view per panel (PanelScheduleView.CreateInstanceView, template optional);
+  a panel that already has one keeps it (the template named is applied); optionally placed on a sheet.
+- Revit 2027 upgrades the 2024 KTR15 copies on open and stops on two upgrade errors in the HV copy (a disconnected
+  family, an orphan tap): the API open is cancelled unless someone answers them in Revit. Answered once (Disconnect,
+  Delete) in the unsaved copy for the 2027 run.
+
+## 0.38.0 - 2026-11-29
+
+Roadmap phase 20 leftovers done; phase 20 complete. Tested live in scratch projects on Revit 2027 (18 checks) and Revit
+2024 (16 checks) (tests/live_v038.py, nothing saved apart from a throwaway link source in tests/results).
+
+- dimension_elements / dimension_rotated: string_type continuous | baseline | ordinate. The type given (or the default
+  linear type) is used when its Dimension String Type matches; otherwise a copy "<type> - Ordinate" (or Baseline) is made
+  once and reused. Matched on the value Revit shows, not the stored number.
+- dimension_arc_length (Revit 2027; refused on 2024): along an arc model / detail line, an arc grid or a curved wall,
+  between its ends (line ends or wall end faces) or the straight grids / planes / lines in between; offset outside the
+  arc. A curved wall is measured along its curved face, so the value differs from its location line's length.
+- shared_coordinates publish: also reports the link location's position before and after.
+- Tested on a real link: acquire (host takes the link's east 5000 / north 3000; get_coordinates agree) and publish (a
+  second host at 0, 0 with the link placed at origin: disagree, publish, the link location goes from 5000 to 0, agree).
+  A link already positioned by shared coordinates follows moves of the host or of the link instance, so there is nothing
+  to publish in that case.
+
+## 0.37.0 - 2026-11-29
+
+Roadmap phase 22 (family creation) complete. Tested live in scratch projects on Revit 2027 and Revit 2024
+(tests/live_v037.py, 14 checks on each year, nothing saved; families saved to %TEMP%\RevitMcpFamilies).
+
+- family_create, sweeps: kind sweep with a path sketched in the plane; the profile is drawn square to the path's start
+  (retried in the sketch plane's own axes when Revit refuses the first frame).
+- family_create, blends: the top profile is placed at its height (fixes Revit's InternalException on the first run).
+- family_create, visible: a solid's visibility bound to a yes / no family parameter.
+- family_create, nested: an .rfa file or a family loaded in the project, placed at a point, with nested instance
+  parameters linked to family parameters.
+- family_create, size_tables: CSV files imported into the family (FamilySizeTableManager); rows and columns reported.
+- family_create, openings: an opening cut on a hosted template's host (wall: along the wall and height; floor /
+  ceiling / roof: plan x, y), so the loaded family cuts the wall or floor it is placed on. Revit's API refuses to cut a
+  template host with a family void ("must be in a project document or a conceptual model..."): reported with this hint.
+- family_create: a template's single default type ("Type 1") takes the family name; cut_with_voids_when_loaded.
+- family_place: host and side for wall-based (placed in the wall at the level and offset) and face-based families (on
+  the host's side, top or bottom face, or the face nearest the point); a hosted family without host is refused.
+- Tests: live_v037: kerb sweep 2000 x 1000 x 300; cap plate nested in a blend pedestal with a Show Cap parameter and a
+  size table; wall-based opening placed in a wall (wall volume 4.572 to 4.481 m3); face-based plate on a slab top.
+
+## 0.36.0 - 2026-11-28
+
+Roadmap phase 22 (family creation) done for parametric solids; size tables, sweeps and visibility parameters kept for
+later. Tested live in scratch projects on Revit 2027 and Revit 2024 (tests/live_v036.py, nothing saved; families saved
+to %TEMP%\RevitMcpFamilies).
+
+- family_create: a new family from the template given (searched in Revit's family template folder, or a full path):
+  named reference planes, parameters (values, formulas), dimensions between planes labelled with parameters or set
+  equal, extrusions / revolutions / blends (solid or void; voids cut the solids), material parameters, subcategories;
+  every solid face lying on a reference plane is aligned and locked to it. Each type is then flexed: every labelled
+  dimension must equal its value and the solids' size is reported; the family is saved and loaded only when all types
+  pass. replace: true reloads over a family of the same name.
+- family_parameters (phase 16) remains the way to edit existing families' parameters, formulas and types.
+- Tests: live_v036 (11 checks on each year): a 300 / 400 / 500 mm embed plate with a hole, centred by equality
+  dimensions, placed and measured in the model; a revolved sleeve; refusals.
+
+## 0.35.0 - 2026-11-28
+
+Roadmap phase 20 (deliverables and ISO 19650 information) done, apart from arc length / ordinate dimensions (kept for
+later). Tested live in scratch projects on Revit 2027 and Revit 2024 (tests/live_v035.py, nothing saved).
+
+- register_schedule_create: sheet list, view list, keynote legend, note block with the fields you name and a sort; a
+  revision schedule only in a title block family (Revit refuses it in a project; refused with that reason).
+- sheet_placeholder_create / sheet_placeholder_convert: register entries without a drawing; to real sheets with a title
+  block.
+- revision_numbering_create: numeric (start, digits, prefix, suffix) or alphanumeric sequences; if_exists update.
+- keynote_table_load: load or reload the keynote file or the assembly code (classification) file, with Revit's file
+  errors.
+- shared_coordinates: acquire from a link, publish to a link location, or set the project position; confirm must repeat
+  the action; position before and after. (set_position tested live; acquire / publish need a linked model, not run.)
+- ifc_template_set (Revit 2027; refused on 2024): IFC category templates (create / import, category to entity and
+  predefined type, activate, export) and parameter templates (property set switches).
+- Tests: live_v035 (22 checks on 2027, 20 on 2024).
+
+## 0.34.0 - 2026-11-28
+
+Roadmap phase 19 (rebar shop drawings) done. Tested live in scratch projects on Revit 2027 and Revit 2024
+(tests/live_v034.py, nothing saved).
+
+- rebar_from_shape: a bar or set of a rebar shape by name, fitted into the box given (origin, x_vector, y_vector;
+  ScaleToBox), shape dimensions settable where Revit allows, count / spacing along the plane normal; a shape Revit cannot
+  fit is kept at its default size with a warning. list_reinforcement_types lists rebar shapes with their parameters and
+  bending detail types.
+- reinforcement_to_bars: area / path reinforcement to ordinary rebar sets.
+- rebar_split (Revit 2027; refused on 2024): cut a set after the bar positions given.
+- bending_detail_place: bending details of bars in a view that shows them (sections, structural plans); one point per
+  bar or stacked from 'at' by 'step'; a type is made when the model has none; a bar not shown in the view is refused with
+  the reason.
+- tag_edit: tag head, leader on / off, elbow, free end (any tag, rebar tags too).
+- tag_by_example (Revit 2027; refused on 2024).
+- Tests: live_v034 (16 checks on each year).
+
+## 0.33.0 - 2026-11-28
+
+Roadmap phase 11 done (pile caps and DirectShape, with column / wall attachment, section properties and trusses from the
+gap review). Tested live in scratch projects on Revit 2027 and Revit 2024 (tests/live_v033.py, nothing saved), with
+families from Revit's own library.
+
+- pile_cap_create: caps at points (or caps with rotation / mark) and the piles under each at offsets in the cap's axes;
+  pile top = the cap's bottom face + embedment (a family whose top is not at its insertion point is moved so its top lands
+  there, reported as pileTopShiftMm); column-type piles with a length; a pile length on a family without an instance
+  length parameter is refused with the parameters it has; warns when a pile is outside the cap or the cap family already
+  models piles below its bottom face.
+- column_attach: tops or bases to beams, floors, roofs, walls; cut, justification, offset; remove (as in Revit, the
+  column keeps its attached height).
+- wall_attach (Revit 2027; refused on 2024): tops or bases to floors, roofs, ceilings; before / after per wall, warns when
+  Revit attached a wall that did not move.
+- section_properties (read): section shape, dimensions (mm) and properties (cm2 / cm4 / cm3 / cm6) from Revit's section
+  data, or the type's section parameters as Revit shows them; Revit computes section data only for types in use.
+- truss_create: trusses of a loaded type along lines on a level.
+- marker_create: DirectShape spheres / cubes at points (a link_clashes item list works as is), boxes, or a triangle mesh;
+  named sets, replace:true swaps them.
+- Tests: live_v033 (21 checks on 2027, 20 on 2024).
+
+## 0.32.0 - 2026-11-28
+
+Roadmap phase 7 (reinforcement) done. Tested live on Revit 2027 and Revit 2024 (tests/live_v032_chain.py): new work on a
+detached structural copy (edited 200 m from the model, closed without saving), live_p7 / live_p7b in scratch projects
+(real) and on Task 04 (dry runs).
+
+- rebar_beam: sloped straight beams (bars and stirrups follow the beam's axis; slope reported) and level curved beams
+  (bottom / top bars as arcs concentric with the beam across its width, closed stirrups square to it at stations along
+  the centreline, zoned when end_zone is given; ends 'none').
+- rebar_column: slanted columns (bars and ties along the column's axis; slant reported). column_create: slanted structural
+  columns from base and top points.
+- rebar_from_curves: bars along the engineer's own centrelines in any host: a planar bar as a set (fixed number or maximum
+  spacing over a length along its plane normal), a non-planar bar as free-form rebar.
+- Revit 2027: crank_type_create (ratio, length and offset multipliers), rebar_crank_set (start / end / both, overrides;
+  a crank Revit cannot form on the bar is refused with the reason instead of a rolled-back batch), numbering_schema_create
+  (the numbering parameter checked against what the filter's elements can take). Refused on Revit 2024.
+- Fix: a face with a single middle bar (e.g. bars_y 3) made Revit refuse a zero-length set; such a bar now stays single.
+- Tests: live_v032, live_v032_chain, live_crank_probe; live_p7 / live_p7b accept a model_new scratch, exit non-zero on
+  failure, and live_p7b task04 runs on Revit 2027 (splice type as a dry run).
+
 ## 0.31.0 - 2026-11-28
 
 Roadmap phase 17 (architecture) done, with the architectural rows of phase 11. Tested live in scratch projects on Revit

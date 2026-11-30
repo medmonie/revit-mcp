@@ -63,10 +63,33 @@ internal static class ReinforcementRead
                 referenceCategory = t.ReferenceCategoryId.Value == (long)BuiltInCategory.OST_Rebar ? "rebar" : Category.GetCategory(doc, t.ReferenceCategoryId)?.Name,
             }).ToList(),
             rebarShapes = All<RebarShape>().Count,
+            rebarShapeList = All<RebarShape>().Take(limit).Select(sh => new { id = sh.Id.Value, name = sh.Name, style = sh.RebarStyle.ToString(), parameters = ShapeParams(doc, sh) }).ToList(),
+            bendingDetailTypes = All<RebarBendingDetailType>().Select(t => new { id = t.Id.Value, name = t.Name }).ToList(),
             spliceTypes = SpliceTypes(doc), crankTypes = CrankTypes(doc),
             note = "Names here are what path_reinforcement, fabric_area, fabric_sheet_place, rebar_hooks, coupler_place and rebar_annotate take. "
                  + "hooksAllowed: the hooks the bar type permits (Rebar Bar Type > Hook Lengths).",
         };
+    }
+
+    /// <summary>The shape's own dimension parameters (A, B, ...), by name.</summary>
+    internal static List<string> ShapeParams(Document doc, RebarShape sh)
+    {
+        var names = new List<string>();
+        IList<ElementId> ids;
+        try { ids = sh.GetRebarShapeDefinition()?.GetParameters() ?? new List<ElementId>(); }
+        catch (Exception) { return names; }
+        foreach (var id in ids)
+        {
+            string n = null;
+            try
+            {
+                var e = doc.GetElement(id);
+                n = (e as SharedParameterElement)?.GetDefinition()?.Name ?? (e as ParameterElement)?.GetDefinition()?.Name ?? e?.Name;
+            }
+            catch (Exception) { }
+            if (!string.IsNullOrEmpty(n)) names.Add(n);
+        }
+        return names;
     }
 
 #if REVIT2024 || REVIT2025 || REVIT2026

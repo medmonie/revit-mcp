@@ -1,5 +1,126 @@
 # Revit MCP implementation log
 
+## 2026-11-30 · Version 0.41.0 (phases 23 architecture, 14, 21; tested on 2024 and 2027)
+
+| Item | Change | Test |
+|---|---|---|
+| Site | Edit/ArchExtraOps.cs: BuildingPad.Create(doc, type, level, loops); PropertyLine.Create(doc, loops) (2027 only, 2024 has no create); Toposolid.CreateSubDivision(doc, [type,] loops) | sub-division both years; property line 240 m (2027), refused 2024; pad not run (no pad type in the template) |
+| Roof edges | roof solid edges with references, horizontal, on an upward face; eaves = lowest; NewFascia / NewGutter(type, ReferenceArray) | fascia on 4 eaves 22 m; gutter on the nearest edge 6 m |
+| Extrusion roof | NewReferencePlane(a, b, Z, a plan view) along x or y; NewExtrusionRoof(profile, plane, level, type, start, end) | gable profile, 5000 deep |
+| Curtain system | faces of the element's solids (instance geometry too) filtered by normal; NewCurtainSystem2(ReferenceArray, type) | 4 vertical faces of a family_create box |
+| Sketch edit | SketchEditScope.Start(sketch) after the commit (c.Defer), own Transaction deletes the sketch curves and adds NewModelCurve on the sketch plane, Commit(FailureCollector) | floor 12 → 24 m2 |
+| Scope boxes | VIEWER_VOLUME_OF_INTEREST_CROP on views, DATUM_VOLUME_OF_INTEREST on datums; InvalidElementId for none | none on the plan; unknown box refused |
+| Path of travel | PathOfTravel.CreateMultiple(view, starts, ends, out status); read: PathStart / PathEnd / GetCurves / GetWaypoints | Success, 7017.8 mm round the walls |
+| Fill pattern | FillPattern(name, target, ToHost, angle, spacing[, spacing2]); FillPatternElement.Create | 45 degree 3 mm hatch; duplicate refused |
+| Steel connections | Edit/SteelCoordOps.cs: StructuralConnectionHandler.Create(doc, ids, type) / CreateGenericConnection; ApprovalTypeId via StructuralConnectionApprovalType.GetAllStructuralConnectionApprovalTypes (out); ChangeTypeId, Add/RemoveElementIds, CodeCheckingStatus | read lists the scratch's connection types (Embed beam seat …); create / edit run as dry runs on Task 02 in Revit 2024 (tests/live_v041_steel.py: approval Approved + code check on a knee, type change to Base plate cut, generic and typed create, unknown type / approval refused; 80 → 80 connections, no unsaved changes) |
+| Coordination models | Autodesk.Revit.DB.ExternalData.CoordinationModelLinkUtils (2027 only): LinkCoordinationModelFromLocalPath, Reload / ReloadLocalCoordinationModelFrom / Unload, Set*Override (model or category), GetCoordinationModelTypeData | read (none linked) on 2027; missing file refused; 2024 refused; linking a real NWC not yet run |
+
+## 2026-11-29 · Version 0.40.0 (phase 23 electrical, from the Task 03 review)
+
+| Item | Change | Test |
+|---|---|---|
+| Wires read | Read/ElectricalExtraRead.cs: Wire elements, GetMEPSystems, Hot/Neutral/GroundConductorNum, CURVE_ELEM_LENGTH (else vertex polyline) | 354 wires in Task 03 |
+| Panel schedule data | PanelScheduleView.GetTableData().NumberOfSlots; GetCellsBySlotNumber (out lists) → GetCircuitIdByCell, IsSpare, IsSpace, IsSlotLocked; GetCellText per section; per-phase totals from ElectricalSystem.ApparentLoadPhaseA/B/C | PP-B1-G: 42 slots, 33 circuits, 7 spares, 2 spaces, 9 locked |
+| Settings read | ElectricalSetting VoltageTypes / DistributionSysTypes / WireTypes; ElectricalLoadClassification; ElectricalDemandFactorDefinition GetValues (unlimited max is a huge internal value: > 1e20 shown as null); CircuitNamingSchemeSettings | all present in Task 03 |
+| Feed tree | a panel that is an element of another panel's circuit is fed by it; fedFrom / feeds / panelTree | ESMDB-B1-G feeds ELP-B1-F … |
+| list_sheets | ScheduleSheetInstance (not title block revision schedules) and PanelScheduleSheetInstance by OwnerViewId | the two PANEL SCHEDULES sheets list their 8 + 8 panels |
+| wire_create | Wire.Create(doc, type, view, Arc / Chamfer, vertices, connectors); vertices tried at the level, the connector and the sketch plane heights with AreVertexPointsValid; a middle vertex bows an arc wire | 1st build rejected the level height in a ceiling plan; fixed; wire joins the fixtures' circuit |
+| panel_schedule_edit | AddSpare / AddSpace / RemoveSpare / RemoveSpace / SetLockSlot / CanMoveSlotTo + MoveSlotTo / RenumberIndexes, slot → cell by GetCellsBySlotNumber | space 41 removed, circuit moved 1 → 41 and back, space restored; spare 34 removed and re-added |
+| Demand factors | ElectricalDemandFactorDefinition.Create, RuleType, SetValues(ElectricalDemandFactorValue min, max, factor; SetMaxRangeToUnlimited); VA via UnitTypeId.VoltAmperes | 0–10000 VA at 1, above at 0.5 |
+| Load classification | ElectricalLoadClassification.Create, Abbreviation, DemandFactorId | MCP Test Loads |
+| Circuit path | ElectricalSystem.CircuitPathMode / SetCircuitPath / IsCircuitPathValid / PathOffset | ELP-B1-F/1: 51621 farthest, 68451 all devices |
+| Settings add | ElectricalSetting.AddVoltageType (V via UnitTypeId.Volts), AddDistributionSysType | 400 V, 230 V, 400/230 3P4W |
+
+## 2026-11-29 · Version 0.39.0 (phase 23 MEP: flex runs, placeholders, panel schedules)
+
+| Item | Change | Test |
+|---|---|---|
+| Flex | Edit/MepExtraOps.cs: FlexDuct / FlexPipe.Create(doc, system, type, level, [startTangent, endTangent,] points); tangents = connector BasisZ out of the start, against BasisZ into the end; flex connector nearest each end ConnectTo the connector; round vs rectangular by RBS_CURVE_DIAMETER_PARAM being writable | 250 mm duct + flex from its end, 2122 mm, connected; free flex; flex pipe |
+| Placeholders | Duct / Pipe.CreatePlaceholder; MechanicalUtils.ConnectDuctPlaceholdersAtElbow / PlumbingUtils.ConnectPipePlaceholdersAtElbow for a path | 3-point duct path, 1 elbow join |
+| Conversion | MechanicalUtils.ConvertDuctPlaceholders / PlumbingUtils.ConvertPipePlaceholders return the new run ids (the elbow comes back among them); fittings found through connector AllRefs owners that are MechanicalFitting | 2 placeholders → 3 ids, 1 fitting; all: true pipes |
+| Panel schedules | PanelScheduleView.CreateInstanceView(doc, [template,] panel); existing view found by GetPanel (one per panel) and given the template by GenerateInstanceFromTemplate; PanelScheduleSheetInstance.Create(doc, view, sheet), Origin stepped 250 mm | every panel of the E copy (new ones made, DB-B-GP kept), placed on sheet 00001 |
+| MepOps | Pick and SetSize made internal for reuse | |
+
+## 2026-11-29 · Version 0.38.0 (phase 20 leftovers: ordinate / baseline strings, arc length, coordinates on a link)
+
+| Item | Change | Test |
+|---|---|---|
+| String type | DocExtraOps.WithStringType: LINEAR_DIM_TYPE compared by AsValueString (Continuous / Baseline / Ordinate); ElementType.Duplicate "<type> - <label>", values 0..3 tried until Revit shows the label (the first build assumed 1 = Baseline and returned the default type unchanged) | ordinate twice (same copy reused), baseline |
+| Arc length (2027) | ArcLengthDimension.Create(doc, view, concentric arc at radius + offset, arc reference, end references): arc line (Curve.Reference, GetEndPointReference 0 / 1), arc grid (between required), curved wall (CylindricalFace reference, end faces square to the arc's tangent at its ends) | arc line 5362.509 = its length; curved wall 7345 on its face (location line 7644); straight wall refused |
+| Publish | link location re-read after doc.Regenerate (before / after) | link 5000 → 0 |
+| Coordinates test | save_as changes a model's documentId (path is part of it): the test finds it again by title | acquire then publish on two host scratches |
+
+## 2026-11-29 · Version 0.37.0 (phase 22 done: sweeps, visibility, nested, hosted, size tables)
+
+| Item | Change | Test |
+|---|---|---|
+| Sweep | FamilyItemFactory.NewSweep(solid, ReferenceArray-free SweepPath from sketched lines, SweepProfile from Application.Create.NewCurveLoopsProfile, 0, ProfilePlaneLocation.Start); profile square to the path start, retried in the plane's axes on ArgumentException | kerb 2000 x 1000 x 300 |
+| Blend | top profile mapped at + normal x (to - from); BottomOffset / TopOffset only when from != 0 (first run: InternalException code 1) | pedestal 600 x 600 x 900, two types flexed |
+| Visibility | IS_VISIBLE_PARAM associated to a yes / no FamilyParameter (AssociateElementParameterToFamilyParameter) | Show Cap: 1 associated element |
+| Nested | .rfa via fdoc.LoadFamily, project families via EditFamily then LoadFamily into the family; NewFamilyInstance at a point (with the template level when there is one); nested instance parameters associated to family parameters | cap plate in the pedestal |
+| Size tables | FamilySizeTableManager.CreateFamilySizeTableManager, ImportSizeTable(fdoc, csv, FamilySizeTableErrorInfo); GetSizeTable rows / columns | MCP Pedestal Sizes: 2 rows, 3 columns |
+| Host cuts | SolidSolidCutUtils.AddCutBetweenSolids refuses a template wall (CutNotAppropriateForElements; "must be in a project document or in a conceptual model, pattern based curtain panel, or adaptive component family") → FamilyItemFactory.NewOpening(host, CurveArray) on the wall plane | wall-based opening: wall volume 4.572 → 4.481 m3 |
+| Default type | a template's single type renamed to the family name (FamilyManager.RenameCurrentType) | MCP Wall Opening : MCP Wall Opening |
+| Hosted placement | family_place: NewFamilyInstance(point, symbol, host, level, NonStructural) for wall-based; NewFamilyInstance(face reference, point, direction, symbol) for face-based with HostObjectUtils side / top / bottom faces | wall opening in a wall; face plate on a slab top at z = 0 |
+
+## 2026-11-28 · Version 0.36.0 (phase 22: family creation)
+
+| Item | Change | Test |
+|---|---|---|
+| Template | Application.NewFamilyDocument; name searched under Application.FamilyTemplatePath (all subfolders) | Metric Generic Model.rft on both years |
+| Planes, dimensions | FamilyItemFactory.NewReferencePlane (plan for x / y, the Front elevation for z), NewLinearDimension, FamilyLabel, AreSegmentsEqual | W / H / T labelled; Left-Centre-Right and Front-Centre-Back equal |
+| Solids | NewExtrusion (Start / EndOffset), NewRevolution, NewBlend; SolidSolidCutUtils for voids; MATERIAL_ID_PARAM to a family material parameter | plate with a 40 x 40 hole; 100 OD sleeve |
+| Locks | faces from geometry with ComputeReferences lying on a plane → NewAlignment(view, plane, face), IsLocked | 7 locks on the plate |
+| Flex | per type: CurrentType, Regenerate, labelled dimension = value; solid bounding box; reading FamilyLabel on equality / alignment dimensions throws ("This dimension can not be labeled") → guarded | 300 / 400x250x25 / 500 types pass; placed instance measured 400 x 250 x 25 |
+| Save, load | Document.SaveAs to the folder, LoadFamily(project, overwrite values); after the commit (c.Defer) | loaded; replace reloads |
+
+## 2026-11-28 · Version 0.35.0 (phase 20 done: deliverables and ISO 19650 information)
+
+| Item | Change | Test |
+|---|---|---|
+| Registers | Edit/DeliverableOps.cs: ViewSchedule.CreateSheetList / CreateViewList / CreateKeynoteLegend / CreateNoteBlock; fields replaced when given; CreateRevisionSchedule only in a title block family ("document is not a titleblock family") | sheet list with number + name sorted; view list; keynote legend |
+| Placeholders | ViewSheet.CreatePlaceholder, ConvertToRealSheet(title block) | MCP-901 / 902; 901 converted |
+| Revision numbering | RevisionNumberingSequence.CreateNumericSequence / CreateAlphanumericSequence; Set…Settings to update | P (2 then 3 digits), C1..C3 |
+| Keynote / assembly code | KeynoteTable / AssemblyCodeTable LoadFrom(ExternalResourceReference.CreateLocalResource) / Reload; KeyBasedTreeEntriesLoadResults errors | 3-entry keynote file; reload ResourceAlreadyCurrent; assembly code file loaded |
+| Coordinates | AcquireCoordinates / PublishCoordinates(LinkElementId) / ProjectLocation.SetProjectPosition; confirm word | position 1000 / 2000 / 10° and back |
+| IFC templates (2027) | IFCCategoryTemplate Create / ImportFromFile / SetMappingInfo(ExportIFCCategoryKey, ExportIFCCategoryInfo) / SetActiveTemplate / ExportToFile(doc, f); IFCParameterTemplate switches / ExportToFile(f) | beams to IfcBeam BEAM, exported; parameter template with base quantities |
+
+## 2026-11-28 · Version 0.34.0 (phase 19 done: rebar shop drawings)
+
+| Item | Change | Test |
+|---|---|---|
+| Bars from a shape | Edit/RebarDrawingOps.cs: Rebar.CreateFromRebarShape keeps the shape's default size; RebarShapeDrivenAccessor.ScaleToBox fits it to origin / x / y (InternalException when it cannot: kept, warned) | shape 11 in a wall: 2000 x 2500 box exact; count 2 over 100 across the wall |
+| Shape parameters | RebarShapeDefinition.GetParameters → SharedParameterElement names (per id, guarded) | shape 11: A..R |
+| Systems to bars | Area / PathReinforcement.ConvertRebarInSystemToRebars | path system of 23 bars → one set of 23 |
+| Split (2027) | Rebar.SplitRebar indices are cut points 0..n-2 (not bars to move); the original element is deleted | 23 → 10 + 10 + 3 |
+| Bending details | RebarBendingDetail.Create key 0; only in views showing the bar (an architectural plan showed the slab bars; a drafting view does not) | detail in a section; drafting view refused |
+| Tags | IndependentTag HasLeader, SetLeaderElbow, LeaderEndCondition / SetLeaderEnd, TagHeadPosition; TagByExample (2027) | wall tag: leader, head 1500 up, elbow; second wall tagged by example |
+
+## 2026-11-28 · Version 0.33.0 (phase 11 done: pile caps, attachment, sections, trusses, DirectShape)
+
+| Item | Change | Test |
+|---|---|---|
+| Pile caps | Edit/StructureExtraOps.cs: NewFamilyInstance (Footing); cap bottom = largest downward planar face (the library's 2-pile cap nests 6 m piles in its bbox); foundation piles shifted by their measured top; column piles via PlaceColumn | 2 caps x 2 HP piles (one cap at 30°): top at bottom + 75 after a -150 shift; a 10 m column pile +100 |
+| Pile length | instance Length / Pile Length / any length or depth parameter; type length refused (would change every pile) | Pile-HP Shape: refused, lists 'Height Offset From Level' |
+| Column attachment | ColumnAttachment.AddColumnAttachment / RemoveColumnAttachment; IsValidColumn / IsValidTarget | top to a floor at 3000: 4000 -> 2746; detach keeps 2746 (Revit writes the offset); view target refused |
+| Wall attachment (2027) | Wall.AddAttachment / RemoveAttachment / GetAttachmentIds with AttachmentLocation; before / after per wall | a 2000 wall's top up to the floor: 2746; a 4000 wall above the floor: attached, unchanged, warned |
+| Section properties | StructuralSectionUtils.GetStructuralSection by reflection (internal units to mm / cm2 / cm4 / cm3 / cm6); type parameters of the Structural Section Geometry / Dimensions / Analysis groups | data only for types in use: W1100X499 after a beam is placed; 42 of 50 library types have none |
+| Trusses | Truss.Create on a horizontal sketch plane at the level + offset | Fink truss 12 m |
+| DirectShape | DirectShape.CreateElement, ApplicationId / ApplicationDataId as the set name; revolved sphere, extruded box, TessellatedShapeBuilder mesh | 2 spheres (one from a clash item), replaced by a 500 x 400 x 300 box; tetrahedron |
+
+## 2026-11-28 · Version 0.32.0 (phase 7 done: sloped / curved / irregular members, 2027 cranks and numbering schemas)
+
+| Item | Change | Test |
+|---|---|---|
+| Sloped beams | rebar_beam frame along the 3D axis (x), level y across, z = x × y; slope check removed | 14.04° beam: 3 + 2 bars and a stirrup set |
+| Curved beams | CurvedBeam: section from the solid in cylindrical coordinates about the arc centre; Arc.Create bars per position across the width; stirrups per station along the centreline (≤ 600) | r 3750: 5 arc bars, 52 stirrups (100 over 900 at the ends, 150 between); anchor refused |
+| Slanted columns | rebar_column frame along the LocationCurve; original family geometry skipped (drawn upright); column_create slanted (NewFamilyInstance with a line) | 23.2° column: 8 bars, ties |
+| Single middle bar | FixedNumber leaves n ≤ 1 / zero length single ("arrayLength isn't acceptable") | bars_y 3 |
+| Bars along curves | Edit/RebarExtraOps.cs: Newell normal, planar → CreateFromCurves (+ layout), non-planar → CreateFreeForm (2024 out error / 2027 result) | U set of 4; spiral free form; count on free form refused |
+| 2027 cranks | RebarCrankTypeUtils; SetCrankTypeId + overrides (EnableCrankLengthOverride when a length is given); refuse when ratio / offset / straight length come out unset | probe: offset 1 d never solves on T16, offset 2 d always does; 1:10 crank with 200 straight part on both ends |
+| 2027 numbering schemas | NumberingSchema.Create with FilterCompatibleOutputParameters; LabelUtils for built-in ids (Int64 enum on 2027) | schema into Rebar Number for a rebar filter |
+| Phase 7 regression | live_p7 / live_p7b scratch + task04 on both years | all pass |
+
 ## 2026-11-28 · Version 0.31.0 (phase 17 P2 / P3: areas, ceilings, roofs, curtain walls, stairs, railings, edges, sweeps, site)
 
 | Item | Change | Test |

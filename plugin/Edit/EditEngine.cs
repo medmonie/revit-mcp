@@ -55,6 +55,7 @@ internal static class EditEngine
         ElectricalExtraOps.Register(Ops);
         ArchExtraOps.Register(Ops);
         SteelCoordOps.Register(Ops);
+        MepSlopeOps.Register(Ops);
     }
 
     public static List<string> OperationNames => Ops.Keys.OrderBy(k => k).ToList();

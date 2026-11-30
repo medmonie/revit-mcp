@@ -26,7 +26,7 @@ import catalog  # noqa: E402
 
 async def probe(exe: Path, bridge_file: Path) -> list[str]:
     problems: list[str] = []
-    env = {**os.environ, "REVIT_BRIDGE_FILE": str(bridge_file)}
+    env = {**os.environ, "REVIT_BRIDGE_FILE": str(bridge_file), "REVIT_MCP_SPLIT": "0"}
     async with stdio_client(StdioServerParameters(command=str(exe), args=[], env=env)) as (read, write):
         async with ClientSession(read, write) as session:
             init = await session.initialize()
@@ -67,7 +67,9 @@ def main() -> int:
                 if bridge_file.exists():
                     break
                 time.sleep(0.1)
-            problems = asyncio.run(probe(exe, bridge_file))
+            else:
+                raise RuntimeError("The isolated test bridge did not start.")
+            problems = asyncio.run(asyncio.wait_for(probe(exe, bridge_file), timeout=90))
             # end of input: the exe must exit by itself with code 0 and no traceback
             run = subprocess.run([str(exe)], input=b"", capture_output=True, timeout=60,
                                  env={**os.environ, "REVIT_BRIDGE_FILE": str(bridge_file)})

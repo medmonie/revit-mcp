@@ -176,7 +176,7 @@ internal static class ArchRead
             var els = new FilteredElementCollector(doc).OfCategory(cat).WhereElementIsNotElementType().OfType<FamilyInstance>()
                 .Where(e => lv == null || e.LevelId == lv.Id).ToList();
             string Mark(Element e) => e.get_Parameter(BuiltInParameter.ALL_MODEL_MARK)?.AsString();
-            object D(Element e) { var f = (FamilyInstance)e; return new { id = f.Id.Value, mark = Mark(f), type = Find.TypeLabel(f.Symbol), level = (doc.GetElement(f.LevelId) as Level)?.Name, host = f.Host?.Id.Value }; }
+            object D(Element e) { var f = (FamilyInstance)e; return new { id = f.Id.Value, mark = Mark(f), type = Find.TypeLabel(f.Symbol), level = Describe.LevelName(doc, f), host = f.Host?.Id.Value }; }
             Add(label, "no mark", els.Where(e => string.IsNullOrWhiteSpace(Mark(e))), D);
             Add(label, "duplicate mark", els.Where(e => !string.IsNullOrWhiteSpace(Mark(e))).GroupBy(Mark, StringComparer.OrdinalIgnoreCase).Where(g => g.Count() > 1).SelectMany(g => g), D);
             Add(label, "not tagged in any view", els.Where(e => !tagIds.Contains(e.Id.Value)), D);

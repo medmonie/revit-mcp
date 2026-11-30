@@ -12,6 +12,16 @@ internal static class ClashRead
         BuiltInCategory.OST_Mass, BuiltInCategory.OST_Lines, BuiltInCategory.OST_RvtLinks, BuiltInCategory.OST_Cameras,
     };
 
+    // Default host categories also take the MEP runs and equipment, so an MEP host model is checked without naming categories.
+    internal static readonly BuiltInCategory[] MepPhysical =
+    {
+        BuiltInCategory.OST_DuctCurves, BuiltInCategory.OST_DuctFitting, BuiltInCategory.OST_DuctAccessory, BuiltInCategory.OST_FlexDuctCurves,
+        BuiltInCategory.OST_PipeCurves, BuiltInCategory.OST_PipeFitting, BuiltInCategory.OST_PipeAccessory, BuiltInCategory.OST_FlexPipeCurves,
+        BuiltInCategory.OST_CableTray, BuiltInCategory.OST_CableTrayFitting, BuiltInCategory.OST_Conduit, BuiltInCategory.OST_ConduitFitting,
+        BuiltInCategory.OST_MechanicalEquipment, BuiltInCategory.OST_ElectricalEquipment, BuiltInCategory.OST_PlumbingFixtures,
+        BuiltInCategory.OST_Sprinklers, BuiltInCategory.OST_DuctTerminal,
+    };
+
     private sealed class Clash
     {
         public Element Host, Linked;
@@ -38,9 +48,11 @@ internal static class ClashRead
         var linkDoc = link.Doc;
         var toLink = link.Total.Inverse;
 
-        var hostCats = Find.Cats(host, p, "category", Overlaps.DefaultCategories);
+        var hostCats = Has(p, "category") ? Find.Cats(host, p, "category", Overlaps.DefaultCategories)
+                                          : Overlaps.DefaultCategories.Concat(MepPhysical).ToList();
         List<BuiltInCategory> linkCats = Has(p, "link_category") ? Find.Cats(linkDoc, p, "link_category") : null;
         double minVolume = Dbl(p, "min_volume") is double mv ? mv / U.M3PerFt3 : 1e-6;
+        if (minVolume < 0) throw new ArgumentException("min_volume must be nonnegative.");
         double seconds = Dbl(p, "max_seconds") ?? 40;
         if (seconds <= 0) throw new ArgumentException("max_seconds must be positive.");
         int limit = Int(p, "limit", 200, 1, 5000);
@@ -59,7 +71,7 @@ internal static class ClashRead
 
         foreach (var h in hostElems)
         {
-            if (sw.Elapsed.TotalSeconds > seconds) { resume = Text(h.Id.Value - 1); break; }
+            if (scanned > 0 && sw.Elapsed.TotalSeconds > seconds) { resume = Text(h.Id.Value - 1); break; }
             scanned++;
             var box = h.get_BoundingBox(null);
             var solids = Geo.Solids(h);
@@ -80,14 +92,14 @@ internal static class ClashRead
                     {
                         try
                         {
-                            var r = BooleanOperationsUtils.ExecuteBooleanOperation(a, b, BooleanOperationsType.Intersect);
+                            using var r = BooleanOperationsUtils.ExecuteBooleanOperation(a, b, BooleanOperationsType.Intersect);
                             if (r == null || r.Volume <= 1e-9) continue;
                             if (where == null) where = r.ComputeCentroid();
                             volume += r.Volume;
                         }
                         catch { failed = true; }
                     }
-                if (volume >= minVolume) clashes.Add(new Clash { Host = h, Linked = l, Volume = volume, Where = link.Total.OfPoint(where) });
+                if (where != null && volume >= minVolume) clashes.Add(new Clash { Host = h, Linked = l, Volume = volume, Where = link.Total.OfPoint(where) });
                 else if (failed) unmeasured++;
             }
         }
@@ -106,7 +118,7 @@ internal static class ClashRead
 
         return new
         {
-            units = U.Name, link = link.Info(), hostElementsInScope = hostElems.Count, scanned, clashCount = clashes.Count,
+            units = U.Name, link = link.Info(), hostCategories = hostCats.Select(c => Category.GetCategory(host, c)?.Name ?? c.ToString()).ToList(), hostElementsInScope = hostElems.Count, scanned, clashCount = clashes.Count,
             byCategories = groups, clashes = list, truncated = clashes.Count > limit,
             hostElementsWithoutSolids = skippedGeometry, pairsNotMeasured = unmeasured,
             complete = resume == null, resumeAfter = resume,

@@ -69,7 +69,7 @@ internal static class WriteGate
             {
                 try { Ask(title, firstRequestSummary); }
                 finally { _asking = false; }
-            });
+            }, () => _asking = false);
         }
         catch { _asking = false; throw; }
         return "Revit is now asking the user to allow editing (dialog 'Claude - allow editing in Revit?'). Nothing was changed. " +
@@ -81,10 +81,10 @@ internal static class WriteGate
     /// time, not only the session permission and a confirm flag the caller sets itself. Works like Ensure: the
     /// request returns at once while the dialog is open; after Yes the same action on the same model passes once.
     /// </summary>
-    public static string EnsureCentral(Document doc, string action)
+    public static string EnsureCentral(Document doc, string action, string options = "")
     {
         if (Ensure(doc, action) is string denied) return denied;
-        string wanted = action + "|" + doc.Title;
+        string wanted = Json.Write(new[] { DocumentTarget.SessionId(doc), action, options });
         if (_centralApproval == wanted && DateTime.UtcNow - _centralApprovalUtc < CentralApprovalLifetime)
         {
             _centralApproval = null;
@@ -100,21 +100,22 @@ internal static class WriteGate
         {
             MainThread.Post(app =>
             {
-                try { AskCentral(title, action, wanted); }
+                try { AskCentral(title, action, options, wanted); }
                 finally { _asking = false; }
-            });
+            }, () => _asking = false);
         }
         catch { _asking = false; throw; }
         return "Revit is now asking the user to approve this change to the central model (dialog 'Claude - change the central model?'). " +
                "Nothing was changed. Ask the user to click Yes there, then send the same request again within 5 minutes (as a new request: no operation_id, or a new one).";
     }
 
-    private static void AskCentral(string model, string action, string wanted)
+    private static void AskCentral(string model, string action, string options, string wanted)
     {
         var dialog = new TaskDialog("Claude - change the central model?")
         {
             MainInstruction = "Claude is asking to " + action + " (model " + model + ").",
             MainContent =
+                (options.Length == 0 ? "" : options + "\n\n") +
                 "This reaches the central model that other people work in and cannot be undone.\n\n" +
                 "Yes = allow this one action. You are asked again next time.\n" +
                 "No = nothing is changed.",

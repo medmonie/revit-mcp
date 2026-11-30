@@ -11,6 +11,7 @@ import hashlib
 import json
 import math
 import uuid
+from contextlib import closing, contextmanager
 from typing import Any, Callable
 
 from openpyxl import Workbook, load_workbook
@@ -147,10 +148,15 @@ def _same(a: Any, b: Any, kind: str) -> bool:
     return a == b
 
 
+@contextmanager
+def _open_input(path, *, data_only: bool):
+    with open(path, "rb") as source, closing(load_workbook(source, data_only=data_only, read_only=True)) as workbook:
+        yield workbook
+
+
 def _parameters_sheet(path, target: dict[str, Any], explicit_target: bool):
     """Read keys and literal cells. Legacy sheets need a caller-confirmed model because they have no origin."""
-    wb = load_workbook(path, data_only=False, read_only=True)
-    try:
+    with _open_input(path, data_only=False) as wb:
         ws = wb["Parameters"]
         headers = [cell.value for cell in ws[1]]
         if headers[:len(FIXED)] != FIXED:
@@ -180,7 +186,8 @@ def _parameters_sheet(path, target: dict[str, Any], explicit_target: bool):
             if [c.value for c in sheet[2]] != expected_headers:
                 raise ValueError("Parameter headers differ from the exported workbook.")
             seen_uids = set()
-            for data in sheet.iter_rows(min_row=3, values_only=True):
+            for index, data in enumerate(sheet.iter_rows(min_row=3, values_only=True), 3):
+                budget.row(MODEL_SHEET, index - 1, len(data))
                 eid, uid = _element_id(data[0]), data[1]
                 if eid in metadata or not isinstance(uid, str) or not uid or uid in seen_uids:
                     raise ValueError("Workbook element identity is missing or duplicated.")
@@ -193,8 +200,6 @@ def _parameters_sheet(path, target: dict[str, Any], explicit_target: bool):
         elif not explicit_target:
             raise ValueError("Legacy workbook has no source identity. Confirm its model with document_id from ping, or export a new workbook.")
         return names, rows, fixed, metadata, modern
-    finally:
-        wb.close()
 
 
 def params_from_excel(call: Callable[..., Any], params: dict[str, Any], target: dict[str, Any]) -> dict[str, Any]:
@@ -374,10 +379,23 @@ def excel_to_model(call: Callable[..., Any], params: dict[str, Any], target: dic
         raise ValueError("The active model does not match document_id. Check ping before continuing.")
     params = {**params, "operation_id": params.get("operation_id") or uuid.uuid4().hex}
     path = _xlsx_path(params, must_exist=True)
-    wb = load_workbook(path, data_only=True, read_only=True)
+    with _open_input(path, data_only=True) as wb:
+        ops = _model_operations(wb)
+    counts: dict[str, int] = {}
+    for op in ops:
+        counts[op["op"]] = counts.get(op["op"], 0) + max(1, len(op.get("points", op.get("beams", op.get("walls", [])))))
+    if not ops:
+        return {"operations": 0, "note": "The workbook has no input rows."}
+    if len(ops) > MAX_OPS:
+        raise ValueError(f"{len(ops)} operations: split the workbook (the limit is {MAX_OPS} per batch).")
+    request = {"operations": ops, "dry_run": flag(params, "dry_run"), "units": "mm", "operation_id": params["operation_id"]}
+    res = call("edit", request, timeout=EDIT_TIMEOUT)
+    return {"elementsByOperation": counts, "result": res}
+
+
+def _model_operations(wb) -> list[dict[str, Any]]:
     wb._mcp_budget = CellBudget()   # one budget across every sheet this call reads
     ops: list[dict[str, Any]] = []
-    counts: dict[str, int] = {}
 
     for i, row in _rows(wb, "Levels"):
         w = f"Levels row {i}"
@@ -454,12 +472,4 @@ def excel_to_model(call: Callable[..., Any], params: dict[str, Any], target: dic
             op["offset"] = _num(row, "offset", w)
         ops.append(op)
 
-    for op in ops:
-        counts[op["op"]] = counts.get(op["op"], 0) + max(1, len(op.get("points", op.get("beams", op.get("walls", [])))))
-    if not ops:
-        return {"operations": 0, "note": "The workbook has no input rows."}
-    if len(ops) > MAX_OPS:
-        raise ValueError(f"{len(ops)} operations: split the workbook (the limit is {MAX_OPS} per batch).")
-    request = {"operations": ops, "dry_run": flag(params, "dry_run"), "units": "mm", "operation_id": params["operation_id"]}
-    res = call("edit", request, timeout=EDIT_TIMEOUT)
-    return {"elementsByOperation": counts, "result": res}
+    return ops

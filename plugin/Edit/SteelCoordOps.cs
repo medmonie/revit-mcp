@@ -136,7 +136,7 @@ internal static class SteelCoordOps
     private static object CoordModelLink(EditContext c, Obj p)
     {
         var doc = c.Doc;
-        string path = NeedStr(p, "path");
+        string path = EditContext.FullPath(NeedStr(p, "path"), "path");
         if (!System.IO.File.Exists(path)) throw new ArgumentException($"File not found: {path}");
         string ext = System.IO.Path.GetExtension(path).ToLowerInvariant();
         if (ext != ".nwc" && ext != ".nwd") throw new ArgumentException("Coordination models are .nwc or .nwd files.");
@@ -160,7 +160,7 @@ internal static class SteelCoordOps
             case "reload": CoordinationModelLinkUtils.Reload(doc, type); break;
             case "unload": CoordinationModelLinkUtils.Unload(doc, type); break;
             default:
-                string path = NeedStr(p, "path");
+                string path = EditContext.FullPath(NeedStr(p, "path"), "path");
                 if (!System.IO.File.Exists(path)) throw new ArgumentException($"File not found: {path}");
                 CoordinationModelLinkUtils.ReloadLocalCoordinationModelFrom(doc, type, path);
                 break;

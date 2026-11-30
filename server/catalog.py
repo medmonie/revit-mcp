@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import os
 
-BRIDGE_VERSION = "0.41.1"   # keep plugin/BridgeInfo.cs in step; the tests check it
+BRIDGE_VERSION = "0.42.1"   # keep plugin/BridgeInfo.cs in step; the tests check it
 
 Entry = tuple[str, dict[str, str]]
 Group = dict[str, Entry]
@@ -109,7 +109,7 @@ READ_GROUPS: dict[str, Group] = {
         "link_clashes": ("Hard clashes between this model's elements and a loaded Revit link (an IFC link too): pairs whose solids intersect, "
                          "with volume and a point inside each clash, grouped by category pair. Reads only.",
                          {"link": "the Revit or IFC link (instance id, link type id or file name from list_links)",
-                          "category?": "host categories; default: foundations, columns, walls, beams, floors",
+                          "category?": "host categories; default: foundations, columns, walls, beams, floors and the MEP runs, fittings, accessories, terminals, sprinklers, fixtures and equipment",
                           "link_category?": "categories in the link; default every model category except rooms, areas, spaces, masses",
                           "level?": "only host elements on this level", "view?": "only host elements visible in this view",
                           "min_volume?": "smallest clash counted, m3; default about 0.03 cm3 (touching faces do not count)",
@@ -242,8 +242,8 @@ READ_GROUPS: dict[str, Group] = {
         "mep_systems": ("MEP systems (duct, pipe, electrical): name, type, classification, terminals and equipment, network size, base equipment, well connected.",
                         {**LINK, "kind?": "all (default) | duct | pipe | electrical", "limit?": "default 300"}),
         "mep_quantities": ("MEP run lengths (ducts, pipes, trays, conduits, flex) by size, type, system, level or category (duct surface area too), and counts of fittings, "
-                           "accessories, terminals, equipment and fixtures by type.",
-                           {**LINK, "category?": "default all runs", "group_by?": "size (default) | type | system | level | category",
+                           "accessories, terminals, equipment and fixtures by type (and by level or system with that group_by).",
+                           {**LINK, "category?": "default all runs and every counted category; given, only those categories", "group_by?": "size (default) | type | system | level | category",
                             "fittings?": "default true: count fittings and equipment", **SCOPE}),
     },
     "MEP and HVAC checks": {
@@ -264,6 +264,15 @@ READ_GROUPS: dict[str, Group] = {
                            {"ids?": IDS, "category?": CATEGORY + "; default ducts, pipes, their fittings, accessories and flex",
                             "system?": "system name contains", "missing_only?": "list only elements without insulation; default false",
                             "limit?": "default 200", **LINK}),
+        "sprinklers": ("Sprinklers for fire protection review: count by system, level and type; heads with an open connection, in no system or "
+                       "without a flow set; per head its type, level, system, height above level, connected, flow (L/s) and location. Spacing, "
+                       "coverage and hydraulics are the engineer's: nothing is checked against a code.",
+                       {"system?": "only this system (name)", "problems_only?": "list only open / no-system / no-flow heads; default false",
+                        "limit?": "default 200", **LINK, **SCOPE}),
+        "hosting_check": ("Hosted families (wall, ceiling, face and work-plane based: lights, sockets, sprinklers, fixtures, doors ...) whose host is "
+                          "gone (Revit's Host = Orphaned), by category, level and type, with ids and locations; and the ones hosted on a linked "
+                          "model's face, per link, flagging an unloaded link. Re-hosting is done in Revit.",
+                          {"category?": CATEGORY + "; default every family instance", "limit?": "default 200", **LINK, **SCOPE}),
         "electrical_circuits": ("Panels (name, distribution system, mains, connected and demand load and current, circuits, which panel and "
                                 "circuit feeds each one and which it feeds), the panel feed tree, and circuits (number, panel, kind, load name, "
                                 "poles, voltage, apparent / true load, load per phase in VA, current, rating, wire, length, path mode, loads) as "
@@ -295,10 +304,10 @@ READ_GROUPS: dict[str, Group] = {
                         "audit?": "default false"}),
         "model_close": ("Close a model that Claude opened (model_open, model_new, batch_read), without saving. Not the active model "
                         "(Revit does not allow it) and never a model the user opened. A model with unsaved changes is closed only with "
-                        "discard_changes: true and edit permission (the changes are lost).",
+                        "discard_changes: true and edit permission (the changes are lost). In split mode use revit_edit for discard.",
                         {"document_id": "from list_documents", "discard_changes?": "default false; true closes a modified model and drops its changes (needs edit permission)"}),
         "model_new": ("Create a new project from a template. activate: true (default) saves it once as a scratch file under "
-                      "%TEMP%\\RevitMcpScratch so Revit can make it active (edits need the active model); it is never saved again.",
+                      "%TEMP%\\RevitMcpScratch so Revit can make it active. The scratch file remains there after model_close.",
                       {"template?": "full .rte path; default Revit's default project template", "activate?": "default true"}),
         "batch_read": ("Run one read action over several model files: each is opened in the background (workshared files detached), read, "
                        "and closed without saving. Per file: ok, seconds, the action's result or the error. Stops at max_seconds; continue "
@@ -335,7 +344,8 @@ READ_GROUPS: dict[str, Group] = {
                                 "findings with the elements involved.", {"rule_contains?": "only rules whose name contains this", "run?": "default true; false lists the rules",
                                                                          "limit?": "elements per rule, default 50", "max_seconds?": "default 60"}),
         "pick": ("Ask the user to pick in Revit while you wait: one element, several (they press Finish) or a point (in a view with a work plane). "
-                 "Esc cancels (picked: false). Active model only; nothing is changed.",
+                 "Esc cancels (picked: false). Active model only; nothing is changed. Revit accepts no other request until the user "
+                 "picks or presses Esc, so tell the user first.",
                  {"kind?": "element (default) | elements | point", "prompt?": "text shown in Revit's status bar", "category?": "only these categories can be picked"}),
         "watch_start": ("Start listing what changes in this model (added, modified, deleted elements, by anyone) until watch_stop.",
                         {"category?": "only these categories; default all"}),
@@ -963,7 +973,8 @@ EDIT_GROUPS: dict[str, Group] = {
                              {"kind?": "category (default) | parameter", "name?": "template name (default the active one)", "import?": "file to import (with name)",
                               "create?": "make the template when missing", "mappings?": "category: list of {category, subcategory?, entity, predefined?, user_defined?, layer?, export?}",
                               "common_property_sets?": "parameter: true / false", "base_quantities?": "parameter: true / false",
-                              "revit_parameters?": "parameter: true / false", "activate?": "make it the active template", "export?": "write it to this file"}),
+                              "revit_parameters?": "parameter: true / false", "activate?": "make it the active template",
+                              "export?": "write this file after commit", "overwrite?": OVERWRITE}),
         "sheet_collection_set": ("Revit 2027: put sheets into a sheet collection (made when missing).",
                                  {"name": "collection name", "sheets?": "sheet numbers or names"}),
         "color_fill_scheme_set": ("A colour fill scheme for a category (rooms, areas, spaces, ducts, pipes ...): use one by name or copy one ('from') "
@@ -1006,7 +1017,7 @@ EDIT_GROUPS: dict[str, Group] = {
                           "revolution, blend) whose faces are locked to the planes they lie on, types. Every type is then flexed: each labelled "
                           "dimension must equal its value; the family is saved and loaded only when all types pass. Runs after the commit.",
                           {"name": "family name (also the .rfa file name)", "template": "template file name (searched in Revit's family template folder) or full .rft path",
-                           "category?": "family category, if not the template's", "folder?": "where to save the .rfa (default %TEMP%\\RevitMcpFamilies)",
+                           "category?": "family category, if not the template's", "folder?": "where to save the .rfa (default %TEMP%\\RevitMcpFamilies)", "overwrite?": OVERWRITE,
                            "parameters?": "list of {name, type: length | area | volume | angle | number | integer | text | yes_no | material, instance?, group?, value?, formula?}",
                            "planes?": "list of {name, axis: x | y | z (the plane's normal), offset}; the template's own planes can be used by name",
                            "dimensions?": "list of {planes: [a, b] with parameter, or [a, centre, b] with equal: true, at?: where the dimension line sits}",
@@ -1234,6 +1245,13 @@ EDIT_GROUPS: dict[str, Group] = {
                                    {"kind": "duct | pipe", "level": LEVEL, "path?": "list of " + XYZ, "runs?": "list of {start, end}",
                                     "type?": "duct / pipe type (its routing preferences give the fittings when converted)", "system?": "system type name",
                                     "diameter?": "", "width?": "rectangular ducts", "height?": "rectangular ducts"}),
+        "mep_slope_set": ("Re-slope existing straight pipes / ducts (a drainage run, a sloped duct) at the engineer's slope: the runs in flow "
+                          "order along one path; the first run's upstream end keeps its height (or takes start_elevation) and every later end falls "
+                          "by the slope times the plan distance. Fittings between them follow; reports each run's slope before / after and any "
+                          "connection lost. Consecutive runs must connect directly or through fittings. Give each run once. Risers are left out.",
+                          {"ids": "straight runs in flow order (upstream first)", "slope": "percent, the engineer's (2 = 2 %); negative rises",
+                           "start_elevation?": "height of the first upstream end above the first run's reference level; moving a connected end works only if what it is connected to can follow (else Revit refuses the edit)",
+                           "reverse?": "a single run: flow from its end 1 to end 0; default false"}),
         "mep_placeholder_convert": ("Convert duct and pipe placeholders into ducts and pipes with the fittings of each type's routing preferences.",
                                     {"ids?": "placeholder ids", "all?": "true: every placeholder in the model"}),
         "panel_schedule_create": ("Panel schedule views for the electrical panels / switchboards / data panels given, from the panel schedule "
@@ -1547,6 +1565,7 @@ def tool_description(mode: str = "all") -> str:
                 out.append(COMPACT_NOTE.replace("call action='help'", "call the read tool's action='help'"))
         out.append("\nEDIT ACTION\n- edit(" + ", ".join(EDIT_PARAMS) + "): " + EDIT_ACTION)
         if mode == "edit":
+            out.append("To close a bridge-owned inactive document and discard changes, pass document_id and discard_changes=true.")
             out += _signatures({"Excel edits (pass name as excel_action)": {
                 name: LOCAL_ACTIONS[name] for name in ("params_from_excel", "excel_to_model")}})
         out.append("\nWORKSHARING ACTIONS (own actions, not edit operations): " + WORKSHARE_NOTE)

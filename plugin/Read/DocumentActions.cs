@@ -26,35 +26,6 @@ internal static class DocumentActions
 
     private static string Id(Document doc) => DocumentTarget.SessionId(doc);
 
-    private static readonly TimeSpan ScratchAge = TimeSpan.FromDays(7);
-
-    /// <summary>Scratch projects are never needed again once closed: remove the ones nobody has touched for a week
-    /// (with Revit's numbered backups). Files still open in a Revit cannot be deleted and are skipped.</summary>
-    private static void SweepScratch()
-    {
-        try
-        {
-            if (!Directory.Exists(ScratchFolder)) return;
-            foreach (string file in Directory.GetFiles(ScratchFolder, "scratch_*.rvt"))
-            {
-                try { if (DateTime.UtcNow - File.GetLastWriteTimeUtc(file) > ScratchAge) File.Delete(file); }
-                catch { /* open in a Revit, or already gone */ }
-            }
-        }
-        catch { /* housekeeping only */ }
-    }
-
-    /// <summary>Delete the file of a scratch project this bridge created, after its document was closed.</summary>
-    private static void DeleteScratch(string source)
-    {
-        try
-        {
-            if (source != null && source.StartsWith(ScratchFolder + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)
-                && File.Exists(source))
-                File.Delete(source);
-        }
-        catch { /* still open elsewhere */ }
-    }
 
     private static IEnumerable<Document> OpenDocs(Rc rc) =>
         rc.App.Application.Documents.Cast<Document>().Where(d => !d.IsLinked);
@@ -100,15 +71,32 @@ internal static class DocumentActions
             string folder = FullPath(p, "folder");
             if (!Directory.Exists(folder)) throw new ArgumentException($"No folder '{folder}'.");
             string pattern = Str(p, "pattern") ?? "*.rvt";
-            var opt = Flag(p, "recursive", false) ? SearchOption.AllDirectories : SearchOption.TopDirectoryOnly;
-            list.AddRange(Directory.EnumerateFiles(folder, pattern, opt)
-                .Where(f => f.EndsWith(".rvt", StringComparison.OrdinalIgnoreCase) && !IsBackup(f))
-                .Take(max + 1).OrderBy(f => f, StringComparer.OrdinalIgnoreCase));
+            if (Path.GetFileName(pattern) != pattern || pattern.Contains(":"))
+                throw new ArgumentException("pattern must be a filename pattern within folder.");
+            var found = ModelPaths(folder, pattern, Flag(p, "recursive", false)).Take(max + 1);
+            list.AddRange(found.OrderBy(f => f, StringComparer.OrdinalIgnoreCase));
         }
         if (list.Count == 0) throw new ArgumentException("Give 'paths' (full paths of .rvt files) or 'folder'.");
         list = list.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
         if (list.Count > max) throw new ArgumentException($"At most {max} files per call. Narrow the folder or pattern.");
         return list;
+    }
+
+    private static IEnumerable<string> ModelPaths(string folder, string pattern, bool recursive)
+    {
+        var pending = new Stack<string>();
+        var roots = PathPolicy.Roots();
+        pending.Push(folder);
+        while (pending.Count > 0)
+        {
+            string current = pending.Pop();
+            foreach (string file in Directory.EnumerateFiles(current, pattern))
+                if (file.EndsWith(".rvt", StringComparison.OrdinalIgnoreCase) && !IsBackup(file))
+                    yield return PathPolicy.Check(file, "folder", roots);
+            if (recursive)
+                foreach (string child in Directory.EnumerateDirectories(current))
+                    if (!PathPolicy.IsLink(child)) pending.Push(child);
+        }
     }
 
     // ---------------------------------------------------------------- reads (no model opened)
@@ -198,7 +186,6 @@ internal static class DocumentActions
         if (doc.Equals(rc.App.ActiveUIDocument?.Document))
             throw new InvalidOperationException($"'{doc.Title}' is the active model and Revit cannot close the active model from an add-in. Activate another model first, or close it in Revit (without saving).");
         string title = doc.Title;
-        string source = OwnedSource(doc);
         bool modified = doc.IsModified;
         if (modified)
         {
@@ -210,7 +197,6 @@ internal static class DocumentActions
         }
         if (!doc.Close(false)) throw new InvalidOperationException($"Revit did not close '{title}'.");
         ForgetClosed();
-        DeleteScratch(source);
         Audit.Write("model_close", new { title, modified });
         return new { closed = title, discardedChanges = modified };
     }
@@ -222,11 +208,7 @@ internal static class DocumentActions
         if (string.IsNullOrEmpty(template) || !File.Exists(template))
             throw new ArgumentException($"No project template '{template}'. Give 'template' (a .rte path).");
         bool activate = Flag(p, "activate", true);
-        if (activate)
-        {
-            Directory.CreateDirectory(ScratchFolder);
-            SweepScratch();
-        }
+        if (activate) Directory.CreateDirectory(ScratchFolder);
         var doc = app.NewProjectDocument(template);
         if (!activate)
         {
@@ -244,7 +226,7 @@ internal static class DocumentActions
         return new
         {
             title = ui.Document.Title, documentId = Id(ui.Document), active = true, template, scratchFile = path,
-            note = "A scratch project under %TEMP%\\RevitMcpScratch: edit freely, never saved again by Claude. Close it without saving when done.",
+            note = "The scratch file remains at scratchFile after close. You can remove it when it is no longer needed.",
         };
     }
 

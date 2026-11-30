@@ -23,6 +23,7 @@ internal static class FamilyCreateOps
     {
         if (IOPath.IsPathRooted(spec))
         {
+            spec = EditContext.FullPath(spec, "template");
             if (!File.Exists(spec)) throw new ArgumentException($"Family template not found: {spec}");
             return spec;
         }
@@ -63,7 +64,10 @@ internal static class FamilyCreateOps
         if (Find.Families(doc).Any(f => string.Equals(f.Name, name, StringComparison.OrdinalIgnoreCase)) && !Flag(p, "replace", false))
             throw new ArgumentException($"The model already has a family '{name}' (replace: true reloads it over the old one).");
         string template = TemplatePath(app, NeedStr(p, "template"));
-        string folder = Has(p, "folder") ? EditContext.FullPath(NeedStr(p, "folder"), "folder") : IOPath.Combine(IOPath.GetTempPath(), "RevitMcpFamilies");
+        string folder = Has(p, "folder") ? EditContext.FullPath(NeedStr(p, "folder"), "folder") : BridgeInfo.FamilyFolder;
+        bool overwrite = Flag(p, "overwrite", false);
+        if (!overwrite && File.Exists(IOPath.Combine(folder, name + ".rfa")))
+            throw new ArgumentException($"'{name}.rfa' already exists in {folder}. Pass overwrite: true to replace it.");
         // validate the spec before the commit
         var pars = Has(p, "parameters") ? ObjList(p, "parameters", 100) : new List<Obj>();
         foreach (var a in pars) { NeedStr(a, "name"); Choice(a, "type", null, FamilyOps.Specs.Keys.ToArray()); Choice(a, "group", "dimensions", FamilyOps.Groups.Keys.ToArray()); }
@@ -499,7 +503,7 @@ internal static class FamilyCreateOps
                 stage = "save the family";
                 Directory.CreateDirectory(folder);
                 string path = IOPath.Combine(folder, name + ".rfa");
-                fdoc.SaveAs(path, new SaveAsOptions { OverwriteExistingFile = Flag(p, "overwrite", true) });
+                fdoc.SaveAs(path, new SaveAsOptions { OverwriteExistingFile = overwrite });
                 made["path"] = path;
                 if (flexFailures > 0)
                 {

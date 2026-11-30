@@ -125,7 +125,7 @@ internal static class ElectricalRead
             if (CircuitsOf(e).Count > 0) continue;
             looseCount++;
             if (loose.Count < limit)
-                loose.Add(new Obj { ["id"] = e.Id.Value, ["category"] = e.Category?.Name, ["type"] = Describe.Label(doc, e), ["level"] = (doc.GetElement(e.LevelId) as Level)?.Name });
+                loose.Add(new Obj { ["id"] = e.Id.Value, ["category"] = e.Category?.Name, ["type"] = Describe.Label(doc, e), ["level"] = Describe.LevelName(doc, e) });
         }
         return new
         {

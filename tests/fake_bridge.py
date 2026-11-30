@@ -47,6 +47,8 @@ def handle(method: str, params: dict):
         op_id = params["operation_id"]
         return {"operationId": op_id, "state": "completed", "result": RECEIPTS[op_id][1]} if op_id in RECEIPTS else {
             "operationId": op_id, "state": "unknown"}
+    if method == "model_close" and params == {"document_id": DOCUMENT_ID, "discard_changes": True}:
+        return {"closed": MODEL_KEY, "discardedChanges": True}
     if method == "edit" or "document_id" in params:
         active = os.environ.get("FAKE_EDIT_DOCUMENT", DOCUMENT_ID) if method == "edit" else DOCUMENT_ID
         if params.get("document_id") != active:

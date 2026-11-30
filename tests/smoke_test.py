@@ -253,6 +253,12 @@ async def split_tools(bridge_file: Path) -> None:
             await session.initialize()
             tools = sorted(t.name for t in (await session.list_tools()).tools)
             assert tools == ["revit_edit", "revit_read"], tools
+            close = {"document_id": "fake-session:fake-model", "discard_changes": True}
+            bad = await session.call_tool("revit_read", {"action": "model_close", "params": close})
+            assert bad.isError and "requires revit_edit" in bad.content[0].text
+            bad = await session.call_tool("revit_edit", {**close, "dry_run": True})
+            assert bad.isError and "only document_id" in bad.content[0].text
+            assert parse(await session.call_tool("revit_edit", close))["discardedChanges"] is True
             bad = await session.call_tool("revit_edit", {"worksharing_action": "reload_latest", "dry_run": True})
             assert bad.isError and "no dry run" in bad.content[0].text
             for action in catalog.WORKSHARE_ACTIONS:

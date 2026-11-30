@@ -1,4 +1,3 @@
-using System.Collections.Concurrent;
 using System.Runtime.ExceptionServices;
 using System.Threading.Tasks;
 
@@ -16,19 +15,19 @@ internal sealed class MainThread : IExternalEventHandler
     private sealed class Item
     {
         public Action<UIApplication> Work;
-        public Action Cancel;   // answers the waiting caller when the item will never run
+        public Action<string> Cancel;
+        public LinkedListNode<Item> Node;
     }
 
     public const int MaxPending = 32;     // requests waiting for Revit at once
     private const int PerCallback = 4;    // items run per idle callback before Revit gets its UI back
 
-    private static readonly ConcurrentQueue<Item> Queue = new ConcurrentQueue<Item>();
+    private static readonly LinkedList<Item> Queue = new LinkedList<Item>();
     private static ExternalEvent _event;
-    private static int _pending;          // queued and not yet started or abandoned
     private static volatile bool _closing;
 
     public static bool Ready => _event != null && !_closing;
-    public static int Pending => Volatile.Read(ref _pending);
+    public static int Pending { get { lock (Queue) return Queue.Count; } }
 
     /// <summary>Must be called on Revit's main thread (from IExternalApplication.OnStartup).</summary>
     public static void Init()
@@ -39,10 +38,10 @@ internal sealed class MainThread : IExternalEventHandler
 
     public static void Shutdown()
     {
-        _closing = true;
-        while (Queue.TryDequeue(out var item))
+        lock (Queue)
         {
-            try { item.Cancel?.Invoke(); } catch { /* shutting down */ }
+            _closing = true;
+            CancelQueued("Revit is closing.");
         }
         try { _event?.Dispose(); } catch { /* shutting down */ }
         _event = null;
@@ -51,47 +50,66 @@ internal sealed class MainThread : IExternalEventHandler
     public void Execute(UIApplication app)
     {
         int ran = 0;
-        while (ran < PerCallback && Queue.TryDequeue(out var item))
+        while (ran < PerCallback)
         {
+            Item item;
+            lock (Queue)
+            {
+                if (Queue.Count == 0) return;
+                item = Queue.First.Value;
+                Queue.RemoveFirst();
+            }
             ran++;
             try { item.Work(app); } catch { /* each item reports its own error to its caller */ }
         }
-        if (!Queue.IsEmpty && _event != null && !_closing)
+        lock (Queue)
         {
-            try { _event.Raise(); } catch { /* the next request raises it again */ }
+            if (Queue.Count == 0 || _closing) return;
+            try { Raise(_event); } catch (Exception ex) { CancelQueued(ex.Message); }
         }
     }
 
     public string GetName() => "Revit MCP bridge";
 
-    private static void Admit()
+    // Called with the queue locked. Continuations are scheduled asynchronously.
+    private static void CancelQueued(string reason)
     {
-        if (_closing || _event == null) throw new InvalidOperationException("The bridge is not running (Revit is closing or the add-in did not start).");
-        if (Interlocked.Increment(ref _pending) > MaxPending)
+        foreach (var item in Queue) item.Cancel(reason);
+        Queue.Clear();
+    }
+
+    private static ExternalEvent Enqueue(Item item)
+    {
+        lock (Queue)
         {
-            Interlocked.Decrement(ref _pending);
-            throw new InvalidOperationException($"Revit already has {MaxPending} bridge requests waiting (a command or dialog is probably open). Finish it in Revit, then retry.");
+            if (_closing || _event == null) throw new InvalidOperationException("The bridge is not running.");
+            if (Queue.Count >= MaxPending) throw new InvalidOperationException($"Revit already has {MaxPending} bridge requests waiting. Finish the active command and retry.");
+            item.Node = Queue.AddLast(item);
+            return _event;
         }
     }
 
-    /// <summary>Queue work on Revit's main thread without waiting for it (callable from the main thread too).</summary>
-    public static void Post(Action<UIApplication> work)
+    private static void Remove(Item item)
     {
-        Admit();
-        var ev = _event;
+        lock (Queue) if (item.Node.List != null) Queue.Remove(item.Node);
+    }
+
+    /// <summary>Queue work on Revit's main thread without waiting for it (callable from the main thread too).</summary>
+    public static void Post(Action<UIApplication> work, Action cancelled)
+    {
         int state = 0;
-        Queue.Enqueue(new Item
+        var item = new Item
         {
             Work = app =>
             {
                 if (Interlocked.CompareExchange(ref state, 1, 0) != 0) return;
-                Interlocked.Decrement(ref _pending);
                 work(app);
             },
-            Cancel = () => { if (Interlocked.CompareExchange(ref state, 2, 0) == 0) Interlocked.Decrement(ref _pending); },
-        });
+            Cancel = reason => { if (Interlocked.CompareExchange(ref state, 2, 0) == 0) cancelled(); },
+        };
+        var ev = Enqueue(item);
         try { Raise(ev); }
-        catch when (Interlocked.CompareExchange(ref state, 2, 0) == 0) { Interlocked.Decrement(ref _pending); throw; }
+        catch when (Interlocked.CompareExchange(ref state, 2, 0) == 0) { Remove(item); throw; }
         catch { /* the work already started */ }
     }
 
@@ -106,42 +124,39 @@ internal sealed class MainThread : IExternalEventHandler
     /// <summary>Run work on Revit's main thread and wait for it. Called from socket threads only.</summary>
     public static object Run(Func<UIApplication, object> work, TimeSpan timeout)
     {
-        Admit();
-        var ev = _event;
         var done = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         object result = null;
         Exception error = null;
         int state = 0;   // 0 = queued, 1 = running, 2 = abandoned (timed out, refused or Revit closing before it started)
 
-        Queue.Enqueue(new Item
+        var item = new Item
         {
             Work = app =>
             {
                 // If the caller already gave up, do nothing. This matters most for edits:
                 // a request that timed out must never modify the model later.
                 if (Interlocked.CompareExchange(ref state, 1, 0) != 0) return;
-                Interlocked.Decrement(ref _pending);
                 try { result = work(app); }
                 catch (Exception ex) { error = ex; }
                 finally { done.TrySetResult(true); }
             },
-            Cancel = () =>
+            Cancel = reason =>
             {
                 if (Interlocked.CompareExchange(ref state, 2, 0) != 0) return;
-                Interlocked.Decrement(ref _pending);
-                error = new InvalidOperationException("Revit is closing; the request was cancelled before it started. Nothing was changed.");
+                error = new InvalidOperationException(reason + " The queued request was cancelled before it started.");
                 done.TrySetResult(true);
             },
-        });
+        };
+        var ev = Enqueue(item);
         try { Raise(ev); }
-        catch when (Interlocked.CompareExchange(ref state, 2, 0) == 0) { Interlocked.Decrement(ref _pending); throw; }
+        catch when (Interlocked.CompareExchange(ref state, 2, 0) == 0) { Remove(item); throw; }
         catch { /* already running or cancelled: wait for it below */ }
 
         if (!done.Task.Wait(timeout))
         {
             if (Interlocked.CompareExchange(ref state, 2, 0) == 0)
             {
-                Interlocked.Decrement(ref _pending);
+                Remove(item);
                 throw new TimeoutException(
                     $"Revit did not become available within {timeout.TotalSeconds:0} s (a command is running, a dialog is " +
                     "open, or an element is being edited). Finish or cancel it in Revit (Esc) and try again. Request cancelled.");

@@ -105,7 +105,7 @@ internal static class SessionRead
     private static object Describe(Element e) => new
     {
         id = e.Id.Value, category = e.Category?.Name, name = e.Name,
-        family = (e as FamilyInstance)?.Symbol?.FamilyName, level = (e.Document.GetElement(e.LevelId) as Level)?.Name,
+        family = (e as FamilyInstance)?.Symbol?.FamilyName, level = RevitMcpBridge.Describe.LevelName(e.Document, e),
     };
 
     // ---------------------------------------------------------------- change watching (dynamic model updater)
@@ -159,6 +159,7 @@ internal static class SessionRead
     {
         var doc = rc.Doc;
         string key = DocumentTarget.ModelKey(doc);
+        if (Watches.TryGetValue(key, out var old) && !old.doc.IsValidObject) Watches.Remove(key);   // that model was closed
         if (Watches.ContainsKey(key)) throw new InvalidOperationException($"'{doc.Title}' is already watched. Read watch_changes, or watch_stop first.");
         var w = new Watcher(rc.App.ActiveAddInId, key);
         UpdaterRegistry.RegisterUpdater(w, doc, true);
@@ -182,7 +183,8 @@ internal static class SessionRead
     private static (Watcher w, Document doc) WatchOf(Rc rc)
     {
         string key = DocumentTarget.ModelKey(rc.Doc);
-        if (!Watches.TryGetValue(key, out var entry)) throw new InvalidOperationException($"'{rc.Doc.Title}' is not watched. Call watch_start first.");
+        if (Watches.TryGetValue(key, out var entry) && !entry.doc.IsValidObject) { Watches.Remove(key); entry = default; }
+        if (entry.w == null) throw new InvalidOperationException($"'{rc.Doc.Title}' is not watched (a watch ends when its model is closed). Call watch_start first.");
         return entry;
     }
 
@@ -197,7 +199,12 @@ internal static class SessionRead
         {
             items = w.Changes.ToList();
             events = w.Events; overflow = w.Overflow;
-            if (clear) { w.Changes.Clear(); w.Overflow = false; }
+            if (clear)
+            {
+                // only what this reply returns: the rest stays for the next call
+                foreach (var kv in items.Take(limit)) w.Changes.Remove(kv.Key);
+                if (w.Changes.Count == 0) w.Overflow = false;
+            }
         }
         var rows = items.Take(limit).Select(kv =>
         {
@@ -285,6 +292,7 @@ internal static class SessionRead
     }
 
     private static readonly List<Preview> Previews = new List<Preview>();
+    private const int MaxPreviews = 20;
 
     private static MultiServerService Service() =>
         ExternalServiceRegistry.GetService(ExternalServices.BuiltInExternalServices.DirectContext3DService) as MultiServerService
@@ -311,6 +319,7 @@ internal static class SessionRead
                 for (int k = 0; k < 4; k++) { lines.Add((c[k], c[(k + 1) % 4])); lines.Add((t[k], t[(k + 1) % 4])); lines.Add((c[k], t[k])); }
             }
         if (lines.Count == 0) throw new ArgumentException("Give 'lines' and / or 'boxes' to show.");
+        if (Previews.Count >= MaxPreviews) throw new InvalidOperationException($"{MaxPreviews} previews are already shown. Call preview_clear first.");
         string hex = (Str(p, "color") ?? "#FF6600").Trim().TrimStart('#');
         if (hex.Length != 6 || !int.TryParse(hex, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out int rgb))
             throw new ArgumentException("'color' must be like #FF6600.");

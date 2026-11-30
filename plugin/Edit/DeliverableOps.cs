@@ -247,6 +247,16 @@ internal static class DeliverableOps
         throw new InvalidOperationException("IFC category / parameter templates need Revit 2027 (the API does not exist before). In Revit 2024 use the IFC exporter's own setup.");
     // parameters read on Revit 2027 only: kind, import, name, activate, export, mappings
 #else
+    private static void DeferTemplateExport(EditContext c, Obj p, List<string> done, Action<string> export)
+    {
+        string path = EditContext.FullPath(NeedStr(p, "export"), "export");
+        string folder = IOPath.GetDirectoryName(path), name = IOPath.GetFileName(path);
+        c.GuardOverwrite(p, folder, name);
+        done.Add("export scheduled");
+        c.DeferOutput(folder, p, stage => export(IOPath.Combine(stage, name)),
+            () => { done.Remove("export scheduled"); done.Add("exported"); });
+    }
+
     /// <summary>IFC category or parameter mapping templates: import from a file, make active, export, set category mappings.</summary>
     private static object IfcTemplateSet(EditContext c, Obj p)
     {
@@ -279,7 +289,7 @@ internal static class DeliverableOps
                 done.Add("mapped");
             }
             if (Flag(p, "activate", false)) { t.SetActiveTemplate(); done.Add("activated"); }
-            if (Has(p, "export")) { var f = EditContext.FullPath(NeedStr(p, "export"), "export"); t.ExportToFile(doc, f); done.Add("exported"); }
+            if (Has(p, "export")) DeferTemplateExport(c, p, done, file => t.ExportToFile(doc, file));
             return new { kind, template = t.Name, done, active = IFCCategoryTemplate.GetActiveTemplate(doc)?.Name, templates = IFCCategoryTemplate.ListNames(doc) };
         }
         else
@@ -299,7 +309,7 @@ internal static class DeliverableOps
             if (Bool(p, "base_quantities") is bool b) t.ExportIFCBaseQuantities = b;
             if (Bool(p, "revit_parameters") is bool r) t.ExportRevitElementParameters = r;
             if (Flag(p, "activate", false)) { t.SetActiveTemplate(); done.Add("activated"); }
-            if (Has(p, "export")) { var f = EditContext.FullPath(NeedStr(p, "export"), "export"); t.ExportToFile(f); done.Add("exported"); }
+            if (Has(p, "export")) DeferTemplateExport(c, p, done, file => t.ExportToFile(file));
             return new
             {
                 kind, template = t.Name, done, active = IFCParameterTemplate.GetActiveTemplate(doc)?.Name, templates = IFCParameterTemplate.ListNames(doc),

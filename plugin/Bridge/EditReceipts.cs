@@ -4,7 +4,7 @@ namespace RevitMcpBridge;
 
 /// <summary>
 /// Operation IDs are unique within one Revit process. Old results expire, but their IDs stay reserved so a replay can
-/// never edit twice; only when 65,536 IDs are held is the oldest expired one released to make room.
+/// never edit twice. At capacity new IDs are refused for the rest of this process.
 /// </summary>
 internal static class EditReceipts
 {
@@ -20,7 +20,6 @@ internal static class EditReceipts
     private static readonly object Sync = new object();
     private static readonly Dictionary<string, Receipt> ById = new Dictionary<string, Receipt>(StringComparer.Ordinal);
     private static readonly Queue<Receipt> Completed = new Queue<Receipt>();
-    private static readonly Queue<string> Expired = new Queue<string>();   // ids whose result expired, oldest first
 
     private static string OperationId(Obj p)
     {
@@ -52,12 +51,23 @@ internal static class EditReceipts
     private static bool NotApplied(object result) =>
         result is Obj o && o.TryGetValue("permission", out var v) && v is string s && s == "not granted";
 
-    public static object Run(Obj args, Func<Action, object> execute)
+    private static object Canonical(object value)
+    {
+        if (value is Obj obj)
+        {
+            var sorted = new SortedDictionary<string, object>(StringComparer.Ordinal);
+            foreach (var pair in obj) sorted.Add(pair.Key, Canonical(pair.Value));
+            return sorted;
+        }
+        return value is List<object> list ? list.Select(Canonical).ToList() : value;
+    }
+
+    public static object Run(string method, Obj args, Func<Action, object> execute)
     {
         string id = OperationId(args);
         string digest;
         using (var sha = SHA256.Create())
-            digest = Convert.ToBase64String(sha.ComputeHash(Encoding.UTF8.GetBytes(Json.Write(args))));
+            digest = Convert.ToBase64String(sha.ComputeHash(Encoding.UTF8.GetBytes(method + "\n" + Json.Write(Canonical(args)))));
 
         Receipt receipt;
         lock (Sync)
@@ -73,12 +83,6 @@ internal static class EditReceipts
             }
             else
             {
-                while (ById.Count >= MaxReservedIds && Expired.Count > 0)
-                {
-                    // Tens of thousands of edits ago: release the oldest expired id instead of refusing every new edit.
-                    string oldest = Expired.Dequeue();
-                    if (ById.TryGetValue(oldest, out var stale) && stale.State == "result_expired") ById.Remove(oldest);
-                }
                 if (ById.Count >= MaxReservedIds)
                     throw new InvalidOperationException("The session receipt limit was reached. Restart Revit before submitting new edit IDs.");
                 receipt = new Receipt { Id = id, Digest = digest, State = "queued" };
@@ -128,7 +132,6 @@ internal static class EditReceipts
                     // the id stays reserved: replaying a committed request must never edit twice
                     old.State = "result_expired";
                     old.Result = null;
-                    Expired.Enqueue(old.Id);
                 }
                 else if (Rerunnable(old.State))
                     ById.Remove(old.Id);   // nothing was applied, so the id need not stay reserved

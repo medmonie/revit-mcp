@@ -1,5 +1,18 @@
 # Revit MCP implementation log
 
+
+## 2026-11-30 · Version 0.42.0 (MEP review: sprinklers, hosting check, mep_slope_set; four read fixes)
+
+| Item | How | Live (Revit 2024, KTR15 G26 detached copies, tests/live_v042.py) |
+|---|---|---|
+| sprinklers | Read/MepQaRead.cs: OST_Sprinklers, piping connectors (IsConnected, Flow), RBS_SYSTEM_NAME_PARAM, INSTANCE_ELEVATION_PARAM | FF: 673 heads (SP 1 571, SP 2 54 ...), 2 open, 0 in no system, all with flow 2 L/s |
+| hosting_check | FamilyPlacementType WorkPlaneBased / OneLevelBasedHosted with Host null (and no HostFace) = orphaned; Host = RevitLinkInstance = on a link | E: 1,925 of 1,933 hosted families orphaned (1,113 lights, 324 fixtures, 145 fire alarm ...): the ceilings / walls they sat on are not in the model |
+| mep_slope_set | Edit/MepSlopeOps.cs: runs oriented along the path, LocationCurve.Curve set to the new heights, Regenerate; connections counted before / after | PL: chain [1092785, 1092789, 1092787] to 2 % (dry run); single run to 1.5 %; Revit refuses a chain through a 45 degree drop and start_elevation on a connected end ('can no longer keep the connectivity'): reported, nothing changed; risers refused |
+| mep_quantities counts | category honoured; byGroup by level / system | E Lighting Fixtures by level: basement 10, ground 261, first 246, second 286 ... |
+| Levels of hosted families | Describe.LevelName (schedule level) in electrical_circuits unassigned, arch reads, selection | 50 of 50 unwired loads with a level |
+| Run slope / reference level | Describe.Location adds slopePercent, slopeDeg, referenceLevel {name, elevation} for straight MEP curves | pipe 1087878: 100 %, level 4500, z 3444.9 - 4500 = Start Middle Elevation -1055.1 |
+| link_clashes defaults | host default categories + MEP runs / fittings / accessories / terminals / sprinklers / fixtures / equipment; hostCategories reported | HV vs FR link: 7,982 host elements scanned (1 before), 8 clashes (6 pipes / furniture, 2 pipes / generic models) |
+
 ## 2026-11-30 · Version 0.41.0 (phases 23 architecture, 14, 21; tested on 2024 and 2027)
 
 | Item | Change | Test |

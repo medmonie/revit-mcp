@@ -23,6 +23,7 @@ internal static class BridgeServer
     private const int MaxRequestChars = 4 * 1024 * 1024;        // 4 MB per request line (large edit batches)
     private const int IdleTimeoutMs = 10 * 60 * 1000;           // idle connections are dropped
     private const int MaxConnections = 16;
+    private static readonly SemaphoreSlim BusyReplies = new SemaphoreSlim(MaxConnections, MaxConnections);
     private static int _connections;
     private static readonly int Pid = CurrentPid();
 
@@ -236,7 +237,24 @@ internal static class BridgeServer
                 // say why instead of dropping the connection: the caller can retry when Revit has caught up.
                 // The request is drained before the socket closes, so the reply is not lost to a reset.
                 var busy = client;
-                new Thread(() =>
+                if (!BusyReplies.Wait(0))
+                {
+                    // No slot to wait for the request: still say why, without waiting for anything.
+                    try
+                    {
+                        using (busy)
+                        {
+                            var s = busy.GetStream();
+                            s.WriteTimeout = 200;
+                            byte[] reply = new UTF8Encoding(false).GetBytes(Error(null, "Revit is busy: too many bridge connections at once. Nothing was run; retry shortly.") + "\n");
+                            s.Write(reply, 0, reply.Length);
+                            busy.Client.Shutdown(System.Net.Sockets.SocketShutdown.Send);
+                        }
+                    }
+                    catch { /* the caller went away */ }
+                    continue;
+                }
+                if (!ThreadPool.QueueUserWorkItem(_ =>
                 {
                     try
                     {
@@ -252,11 +270,13 @@ internal static class BridgeServer
                             busy.Client.Shutdown(System.Net.Sockets.SocketShutdown.Send);
                             var sink = new byte[8192];
                             int total = 0, n;
-                            while (total < 4 * 1024 * 1024 && (n = s.Read(sink, 0, sink.Length)) > 0) total += n;
+                            var drain = Stopwatch.StartNew();
+                            while (drain.ElapsedMilliseconds < 2000 && total < MaxRequestChars && (n = s.Read(sink, 0, sink.Length)) > 0) total += n;
                         }
                     }
                     catch { /* the caller went away */ }
-                }) { IsBackground = true, Name = "RevitMcpBridge busy" }.Start();
+                    finally { BusyReplies.Release(); }
+                })) { BusyReplies.Release(); busy.Close(); }
                 continue;
             }
             try
@@ -291,7 +311,7 @@ internal static class BridgeServer
                 string line;
                 try
                 {
-                    while (_running && (line = ReadLine(reader)) != null)
+                    while (_running && (line = ReadLine(reader, stream)) != null)
                     {
                         if (line.Length == 0) continue;
                         byte[] reply = utf8.GetBytes(Handle(line) + "\n");
@@ -312,17 +332,30 @@ internal static class BridgeServer
     }
 
     /// <summary>One request line, refusing anything longer than MaxRequestChars. Null when the connection closed.</summary>
-    private static string ReadLine(StreamReader reader)
+    private static string ReadLine(StreamReader reader, NetworkStream stream)
     {
         var sb = new StringBuilder();
-        while (true)
+        stream.ReadTimeout = IdleTimeoutMs;
+        int c = reader.Read();
+        if (c < 0) return null;
+        const int frameMs = 60000;
+        var elapsed = Stopwatch.StartNew();
+        long nextUpdate = 0;
+        while (c >= 0)
         {
-            int c = reader.Read();
-            if (c < 0) return null;
             if (c == '\n') return sb.ToString().TrimEnd('\r');
             sb.Append((char)c);
             if (sb.Length > MaxRequestChars) throw new InvalidDataException("request too large");
+            long ms = elapsed.ElapsedMilliseconds;
+            if (ms >= nextUpdate)
+            {
+                if (ms >= frameMs) throw new IOException("Request frame timed out.");
+                stream.ReadTimeout = (int)(frameMs - ms);
+                nextUpdate = ms + 100;
+            }
+            c = reader.Read();
         }
+        return null;
     }
 
     private static bool SameToken(string supplied)
@@ -367,11 +400,16 @@ internal static class BridgeServer
             }, QueueTimeout);
 
             object result = !action.MainThread ? action.Run(null, args)
-                : edit ? EditReceipts.Run(args, RunOnMainThread) : RunOnMainThread(null);
+                : edit ? EditReceipts.Run(method, args, RunOnMainThread) : RunOnMainThread(null);
             var reply = new Obj { ["id"] = reqId, ["ok"] = true, ["result"] = result };
             var unread = UnreadKeys(args);
             if (unread != null) reply["unread"] = unread;   // outside "result": no result shape changes
-            return Json.Write(reply);
+            try { return Json.Write(reply); }
+            catch (Exception ex) when (edit)
+            {
+                return Json.Write(new { id = reqId, ok = true, result = new { state = "outcome_unknown",
+                    error = "Revit processed the request but could not serialize its result. " + ErrorText(ex) } });
+            }
         }
         catch (Exception ex)
         {

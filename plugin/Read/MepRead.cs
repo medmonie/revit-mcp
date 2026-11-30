@@ -84,7 +84,8 @@ internal static class MepRead
         string by = Choice(p, "group_by", "size", "size", "type", "system", "level", "category");
         var groups = new Dictionary<string, (string cat, string key, int n, double len, double area)>();
         int runs = 0;
-        foreach (var e in Find.Scope(doc, p, cats))
+        var runCats = cats.Where(Runs.Contains).ToList();
+        foreach (var e in runCats.Count == 0 ? Enumerable.Empty<Element>() : Find.Scope(doc, p, runCats))
         {
             double len = Find.Builtin(e, "CURVE_ELEM_LENGTH") is Parameter lp && lp.HasValue ? lp.AsDouble() : (e.Location as LocationCurve)?.Curve.Length ?? 0;
             if (len <= 0) continue;
@@ -99,7 +100,7 @@ internal static class MepRead
         }
         var counted = new List<object>();
         if (Flag(p, "fittings", true))
-            foreach (var cat in Counted)
+            foreach (var cat in Has(p, "category") ? Counted.Where(cats.Contains).ToArray() : Counted)
             {
                 var items = Find.Scope(doc, p, new List<BuiltInCategory> { cat }).ToList();
                 if (items.Count == 0) continue;
@@ -107,6 +108,10 @@ internal static class MepRead
                 {
                     category = items[0].Category?.Name, count = items.Count,
                     byType = items.GroupBy(i => Describe.TypeLabel(doc, i)).OrderByDescending(x => x.Count()).Take(30).Select(x => new { type = x.Key, count = x.Count() }).ToList(),
+                    byGroup = by == "level" || by == "system"
+                        ? items.GroupBy(i => (by == "level" ? Describe.LevelName(doc, i) : P(i, "RBS_SYSTEM_NAME_PARAM")) ?? "(none)")
+                               .OrderBy(x => x.Key).Select(x => new { key = x.Key, count = x.Count() }).ToList()
+                        : null,
                 });
             }
         return new

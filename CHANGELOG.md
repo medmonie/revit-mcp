@@ -1,6 +1,70 @@
 # Changelog
 
 
+
+## 0.42.1 - 2026-11-30
+
+Merge of the ChatGPT audit (its copy of 0.42.0) and the fixes from the re-audit of the merged code. No new actions.
+Compiled for Revit 2024 and 2027; smoke and stdio tests pass. NOT yet run in Revit.
+
+From the ChatGPT audit
+- Bridge: busy replies are bounded; a request line must arrive within 60 s; a result that cannot be written as JSON is
+  reported as outcome unknown; the request identity of an edit is its method and its arguments in key order.
+- Main thread queue rewritten: waiting requests are answered when Revit closes or rejects the event.
+- Receipts: at 65,536 edit ids new edits are refused until Revit restarts (no eviction). Scratch copies are no longer
+  deleted automatically.
+- Central approval is per model, action and options, and the dialog shows them.
+- ifc_template_set export is written after the commit, with the overwrite guard (it was written on dry runs).
+- mep_slope_set: runs ordered by connectivity; tolerances in mm (they were in display units); pipe or duct only.
+- clashes, mep_qa, mep quantities, linked level elevations: corrections.
+- model_close with discard_changes needs edit permission.
+- stdio: requests before initialization, a second initialize and unknown methods are answered with an error.
+- Excel: workbooks are always closed; real-path containment check.
+- Exports are published through a staging folder with backups of replaced files.
+
+Fixed in the re-audit
+- Allowed folders: only links (symbolic links, junctions) are refused, not every reparse point, so OneDrive placeholder
+  folders are usable; recursive model_files / batch_read skip links only.
+- Export: every target is checked before the first file is published, so a refused file no longer leaves half a set.
+- family_create: overwrite is false by default and documented; an existing .rfa is refused before the commit.
+- coord_model_link, coord_model_manage (reload_from) and a full-path family template follow the allowed folders.
+- watch_changes clears only what it returns; a watch ends when its model is closed.
+- A request before initialization is answered with -32600.
+- Above the connection limit every caller gets the busy reply (16 slots, and a short reply beyond them).
+- mep_slope_set follows pipe and duct accessories between runs.
+- At most 20 previews at a time. pick: the catalogue says Revit waits for the user.
+- family_create's default folder is an allowed folder. The export staging folder is hidden.
+
+Changed behaviour
+- family_create needs overwrite: true to replace an existing .rfa.
+
+## 0.42.0 - 2026-11-30
+
+From a review of the KTR15 G26 MEP and electrical models (E, HV, PL, FF) and the FR architecture link.
+Tested live on Revit 2024 on those detached copies (tests/live_v042.py: reads and dry runs only, all checks as expected,
+no model changed). Not yet run on Revit 2027.
+91 read actions, 234 edit operations.
+
+New
+- sprinklers (read): count by system, level and type; heads with an open connection, in no system or without a flow; per head
+  type, level, system, height above level, connected, flow and location. Nothing is checked against a code.
+- hosting_check (read): hosted families whose host is gone (Host = Orphaned) by category, level and type, and families
+  hosted on a linked model's face (per link, unloaded links flagged).
+- mep_slope_set (edit): re-slope existing straight pipes / ducts in flow order at the engineer's slope; the first upstream
+  end keeps its height (or start_elevation); fittings follow; slope before / after and lost connections reported.
+  Revit refuses the whole edit when a fitting cannot take the new angle (e.g. a fixed-angle wye on a 45 degree drop) or when
+  start_elevation moves a connected end that cannot follow; the dry run reports it (revitErrors) and the op warns first.
+
+Fixed
+- mep_quantities: counts honour category and group by level or system (byGroup); before, every counted category came back,
+  by type only.
+- Level of face-hosted / ceiling families (lights, devices) from their schedule level: electrical_circuits' unassigned loads,
+  doors / windows in arch reads and the selection read no longer show level null.
+- get_elements / get_element: a straight duct or pipe reports slopePercent, slopeDeg (or vertical) and its reference level's
+  elevation: Revit's elevation parameters of a run are measured from that level, its location from the internal origin.
+- link_clashes: with no category, the host's MEP runs, fittings, accessories, terminals, sprinklers, fixtures and equipment
+  are checked too (an MEP host scanned 1 element before); the categories checked are reported.
+
 ## 0.41.1 - 2026-11-30
 - steel_connection_create / _edit: an unknown connection type now lists the 8 closest names (by shared words) and the
   number of types in the model, instead of up to 60 names; the steel_connections read lists them all.

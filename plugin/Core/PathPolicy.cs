@@ -15,7 +15,6 @@ internal static class PathPolicy
         var roots = new List<string>();
         try
         {
-            if (!File.Exists(FilePath)) return roots;
             foreach (string raw in File.ReadAllLines(FilePath))
             {
                 string line = raw.Trim();
@@ -23,6 +22,8 @@ internal static class PathPolicy
                 roots.Add(WithSeparator(IOPath.GetFullPath(System.Environment.ExpandEnvironmentVariables(line))));
             }
         }
+        catch (FileNotFoundException) { }
+        catch (DirectoryNotFoundException) { }
         catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException || ex is ArgumentException || ex is NotSupportedException)
         {
             // An unreadable or malformed list must not open everything up.
@@ -35,18 +36,65 @@ internal static class PathPolicy
         folder.EndsWith(IOPath.DirectorySeparatorChar.ToString(), StringComparison.Ordinal) ? folder : folder + IOPath.DirectorySeparatorChar;
 
     /// <summary>fullPath as given, or an error naming the argument when it is a device path or outside the allowed folders.</summary>
-    public static string Check(string fullPath, string argument)
+    public static string Check(string fullPath, string argument, List<string> roots = null)
     {
         if (fullPath.StartsWith(@"\\?\", StringComparison.Ordinal) || fullPath.StartsWith(@"\\.\", StringComparison.Ordinal))
             throw new ArgumentException($"'{argument}' must be an ordinary file path, not a device path.");
-        var roots = Roots();
+        roots = roots ?? Roots();
         if (roots.Count == 0) return fullPath;
-        roots.Add(WithSeparator(DocumentActions.ScratchFolder));   // the bridge's own scratch projects
         string candidate = WithSeparator(fullPath);
-        foreach (string root in roots)
-            if (candidate.StartsWith(root, StringComparison.OrdinalIgnoreCase)) return fullPath;
+        if (roots.Any(root => candidate.StartsWith(root, StringComparison.OrdinalIgnoreCase))
+            || candidate.StartsWith(WithSeparator(DocumentActions.ScratchFolder), StringComparison.OrdinalIgnoreCase)
+            || candidate.StartsWith(WithSeparator(BridgeInfo.FamilyFolder), StringComparison.OrdinalIgnoreCase))
+        {
+            for (string part = fullPath; part != null; part = IOPath.GetDirectoryName(part))
+            {
+                if (IsLink(part))
+                    throw new ArgumentException($"'{argument}' passes through a link ({part}). Use the physical path inside an allowed folder.");
+            }
+            return fullPath;
+        }
         throw new ArgumentException($"'{argument}' is outside the folders Claude may use on this PC. Allowed: " +
-            string.Join("; ", roots.Take(roots.Count - 1).Select(r => r.TrimEnd(IOPath.DirectorySeparatorChar))) +
+            string.Join("; ", roots.Select(r => r.TrimEnd(IOPath.DirectorySeparatorChar))) +
             $". To allow another folder, add it to {FilePath}.");
     }
+
+    /// <summary>
+    /// True for a symbolic link, junction or mount point: a name that stands for another location. Cloud placeholders
+    /// (OneDrive Files On-Demand and other Windows Cloud Files providers) are reparse points too but stay where they
+    /// are, so they are not links. A reparse point whose tag cannot be read counts as a link.
+    /// </summary>
+    public static bool IsLink(string path)
+    {
+        try
+        {
+            if ((File.GetAttributes(path) & FileAttributes.ReparsePoint) == 0) return false;
+        }
+        catch (Exception ex) when (ex is FileNotFoundException || ex is DirectoryNotFoundException) { return false; }
+        try
+        {
+            IntPtr handle = FindFirstFileW(path.TrimEnd(IOPath.DirectorySeparatorChar, IOPath.AltDirectorySeparatorChar), out var data);
+            if (handle == new IntPtr(-1)) return true;
+            FindClose(handle);
+            const uint nameSurrogate = 0x20000000;   // IsReparseTagNameSurrogate
+            return (data.dwReserved0 & nameSurrogate) != 0;
+        }
+        catch (Exception ex) when (ex is DllNotFoundException || ex is EntryPointNotFoundException) { return true; }
+    }
+
+    [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential, CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+    private struct FindData
+    {
+        public uint dwFileAttributes;
+        public long ftCreationTime, ftLastAccessTime, ftLastWriteTime;
+        public uint nFileSizeHigh, nFileSizeLow, dwReserved0, dwReserved1;
+        [System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.ByValTStr, SizeConst = 260)] public string cFileName;
+        [System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.ByValTStr, SizeConst = 14)] public string cAlternateFileName;
+    }
+
+    [System.Runtime.InteropServices.DllImport("kernel32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode, SetLastError = true)]
+    private static extern IntPtr FindFirstFileW(string fileName, out FindData data);
+
+    [System.Runtime.InteropServices.DllImport("kernel32.dll")]
+    private static extern bool FindClose(IntPtr handle);
 }

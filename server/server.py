@@ -21,16 +21,23 @@ from typing import Any
 import anyio
 from jsonschema import Draft202012Validator
 from mcp.server.fastmcp import Context, FastMCP
+from mcp.server.stdio import stdio_server
 from mcp.shared.exceptions import McpError
 from mcp.types import CallToolRequest, ErrorData, INVALID_PARAMS, ToolAnnotations
 
 import bridge_client
 import catalog
 import request_lifetime
+from stdio_protocol import RequestStream
 from bridge_client import EDIT_TIMEOUT, READ_TIMEOUT, BridgeError, call
 
 class RevitServer(FastMCP):
     """Validate the advertised tool envelope before the SDK coerces arguments."""
+
+    async def run_stdio_async(self) -> None:
+        async with stdio_server() as (incoming, outgoing):
+            await self._mcp_server.run(RequestStream(incoming, outgoing), outgoing,
+                                       self._mcp_server.create_initialization_options())
 
     def _setup_handlers(self) -> None:
         super()._setup_handlers()
@@ -327,6 +334,16 @@ def _dispatch(action: str, params: dict[str, Any] | None, allow_read: bool, allo
         raise ValueError("params must be an object, e.g. {\"category\": \"columns\"}.")
     name = (action or "").strip()
 
+    if name == "model_close" and "discard_changes" in params:
+        if not isinstance(params["discard_changes"], bool):
+            raise ValueError("discard_changes must be true or false.")
+        if params["discard_changes"]:
+            if not allow_edit:
+                raise ValueError("Discarding model changes requires revit_edit with document_id and discard_changes=true.")
+            if not isinstance(params.get("document_id"), str) or not params["document_id"].strip():
+                raise ValueError("A discard requires the document_id returned by list_documents.")
+            return call(name, params, timeout=READ_TIMEOUT)
+
     if name in LOCAL_EDIT:
         if not allow_edit:
             raise ValueError(f"{name} changes the model: use the revit_edit tool.")
@@ -433,7 +450,7 @@ async def _run(action: str, params: dict[str, Any] | None, allow_read: bool, all
     if action.strip() in {"edit", *LOCAL_EDIT, *catalog.WORKSHARE_ACTIONS} and isinstance(result, dict):
         outcome = result.get("result", result)
         if (_failed(outcome) or result.get("conflicts")
-                or any(_failed(batch) for batch in result.get("batches", []))):
+                or any(_failed(batch) for batch in (result.get("batches") if isinstance(result.get("batches"), list) else []))):
             text = json.dumps(result, ensure_ascii=False)
             if isinstance(outcome, dict) and outcome.get("applied") is True:
                 # Committed, then a save / export after the commit failed: resending would apply the edit twice.
@@ -459,10 +476,15 @@ if os.environ.get("REVIT_MCP_SPLIT", "").strip().lower() in ("1", "true", "yes")
     async def revit_edit(operations: list[dict[str, Any]] | None = None, dry_run: bool = False, units: str = "mm",
                          excel_action: str | None = None, path: str | None = None, document_id: str | None = None,
                          operation_id: str | None = None, worksharing_action: str | None = None,
-                         worksharing_params: dict[str, Any] | None = None, ctx: Context | None = None) -> Any:
+                         worksharing_params: dict[str, Any] | None = None, discard_changes: bool = False,
+                         ctx: Context | None = None) -> Any:
         """Submit an operation batch, a workbook edit, or one standalone worksharing action."""
         target = {key: value for key, value in {"document_id": document_id, "operation_id": operation_id}.items()
                   if value is not None}
+        if discard_changes:
+            if any(v is not None for v in (operations, excel_action, path, operation_id, worksharing_action, worksharing_params)) or dry_run or units != "mm":
+                raise ValueError("Closing and discarding changes takes only document_id and discard_changes=true.")
+            return await _run("model_close", {**target, "discard_changes": True}, allow_read=False, allow_edit=True, ctx=ctx)
         if worksharing_action is not None:
             if (worksharing_action not in catalog.WORKSHARE_ACTIONS or operations is not None or excel_action is not None
                     or path is not None or dry_run or units != "mm"):
@@ -502,7 +524,6 @@ if __name__ == "__main__":
         # The stdio transport closes the standard streams at end of input. The frozen exe's launcher flushes them once
         # more after Python returns, which printed "ValueError: I/O operation on closed file" to stderr. Point any
         # closed standard stream at the null device so that last flush is harmless.
-        import os
         for name in ("stdout", "stderr", "__stdout__", "__stderr__"):
             stream = getattr(sys, name, None)
             if stream is not None and getattr(stream, "closed", False):

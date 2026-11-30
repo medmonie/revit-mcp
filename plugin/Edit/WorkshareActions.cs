@@ -106,11 +106,14 @@ internal static class WorkshareActions
         var doc = Workshared(rc);
         Confirmed(p, "Synchronize with central");
         string mode = Choice(p, "relinquish", "all", "all", "borrowed", "none");
-        if (WriteGate.EnsureCentral(doc, "synchronize with central") is string denied) return Denied(denied);
-        var before = Held(doc);
-        var options = new SynchronizeWithCentralOptions { Comment = Str(p, "comment") ?? "", Compact = Flag(p, "compact", false) };
+        string comment = Str(p, "comment") ?? "";
+        bool compact = Flag(p, "compact", false);
         // Cloud models (Autodesk Docs) must save the local cache before and after a sync; Revit refuses otherwise.
         bool saveLocal = doc.IsModelInCloud || Flag(p, "save_local", true);
+        string details = $"Relinquish: {mode}\nCompact: {compact}\nSave local: {saveLocal}\nComment: {comment}";
+        if (WriteGate.EnsureCentral(doc, "synchronize with central", details) is string denied) return Denied(denied);
+        var before = Held(doc);
+        var options = new SynchronizeWithCentralOptions { Comment = comment, Compact = compact };
         options.SaveLocalBefore = saveLocal;
         options.SaveLocalAfter = saveLocal;
         var rel = new RelinquishOptions(mode == "all");

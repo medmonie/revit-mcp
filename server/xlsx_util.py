@@ -45,7 +45,9 @@ def check_allowed(path: Path) -> None:
     if not roots:
         return
     candidate = os.path.normcase(os.path.abspath(text)).rstrip("\\/") + os.sep
-    if not any(candidate.startswith(root) for root in roots):
+    resolved = os.path.normcase(os.path.realpath(text)).rstrip("\\/") + os.sep
+    if not any(candidate.startswith(root) and resolved.startswith(
+            os.path.normcase(os.path.realpath(root)).rstrip("\\/") + os.sep) for root in roots):
         raise ValueError(f"'{path}' is outside the folders Claude may use on this PC ({'; '.join(r.rstrip(os.sep) for r in roots)}). "
                          "To allow another folder, add it to allowed_roots.txt in %LOCALAPPDATA%\\RevitMcpBridge.")
 
@@ -81,6 +83,7 @@ def literal_cell(ws, row: int, column: int, value: Any):
 
 def save_workbook(wb, path: Path, params: dict[str, Any]) -> None:
     checkpoint()
+    check_allowed(path)
     overwrite = flag(params, "overwrite")
     path.parent.mkdir(parents=True, exist_ok=True)
     with NamedTemporaryFile(dir=path.parent, suffix=".xlsx", delete=False) as stage:
@@ -88,6 +91,7 @@ def save_workbook(wb, path: Path, params: dict[str, Any]) -> None:
     try:
         wb.save(temporary)
         checkpoint()
+        check_allowed(path)
         if overwrite:
             os.replace(temporary, path)
         elif os.name == "nt":

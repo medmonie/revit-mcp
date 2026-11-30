@@ -71,8 +71,32 @@ internal static class Describe
             return o;
         }
         if (e.Location is LocationCurve lc && lc.Curve != null && lc.Curve.IsBound)
-            return U.CurveOut(moved ? lc.Curve.CreateTransformed(tf) : lc.Curve);
+        {
+            var curve = moved ? lc.Curve.CreateTransformed(tf) : lc.Curve;
+            var o = U.CurveOut(curve);
+            if (e is MEPCurve mc && curve is Line ln) AddRunGeometry(o, mc, ln, moved ? tf : Transform.Identity);
+            return o;
+        }
         return null;
+    }
+
+    // A run's fall and its reference level: Revit's elevation parameters (Middle / Top / Bottom Elevation, ...) are measured from
+    // that level, while the location above is from the internal origin.
+    private static void AddRunGeometry(Obj o, MEPCurve mc, Line ln, Transform tf)
+    {
+        XYZ a = ln.GetEndPoint(0), b = ln.GetEndPoint(1);
+        double plan = Math.Sqrt((b.X - a.X) * (b.X - a.X) + (b.Y - a.Y) * (b.Y - a.Y)), rise = b.Z - a.Z;
+        if (plan > 1e-6)
+        {
+            o["slopePercent"] = Math.Round(Math.Abs(rise) / plan * 100, 3);
+            o["slopeDeg"] = Math.Round(Math.Atan2(Math.Abs(rise), plan) * 180 / Math.PI, 3);
+        }
+        else o["vertical"] = true;
+        if (mc.ReferenceLevel is Level lv)
+            o["referenceLevel"] = new Obj { ["name"] = lv.Name,
+                ["elevation"] = Math.Abs(tf.BasisX.Z) < 1e-9 && Math.Abs(tf.BasisY.Z) < 1e-9
+                    ? (double?)U.Out(tf.OfPoint(new XYZ(0, 0, lv.ProjectElevation)).Z) : null,
+                ["note"] = "Elevation uses the reported coordinates. A tilted linked level has no single elevation in that frame." };
     }
 
     public static object Box(Element e, Transform tf = null)

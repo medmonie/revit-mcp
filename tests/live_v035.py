@@ -152,7 +152,7 @@ edit("acquire without a link (refused)", [{"op": "shared_coordinates", "action":
 if REVIT.startswith("2027"):
     r = edit("ifc_template_set: category template, beams to IfcBeam, active, export", [{"op": "ifc_template_set", "name": "MCP IFC", "create": True,
              "mappings": [{"category": "structural_framing", "entity": "IfcBeam", "predefined": "BEAM"}], "activate": True,
-             "export": str(RES / "mcp_ifc_categories.txt")}])
+             "export": str(RES / "mcp_ifc_categories.txt"), "overwrite": True}])
     res = first(r)
     check("category template made, mapped, active, exported", res.get("active") == "MCP IFC" and "exported" in (res.get("done") or [])
           and (RES / "mcp_ifc_categories.txt").exists(), json.dumps(res)[:300])

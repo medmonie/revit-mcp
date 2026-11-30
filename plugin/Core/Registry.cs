@@ -140,6 +140,8 @@ internal static class Registry
         Read("air_terminals", HvacRead.AirTerminals);
         Read("mep_connectors", HvacRead.MepConnectors);
         Read("mep_insulation", HvacRead.MepInsulation);
+        Read("sprinklers", MepQaRead.Sprinklers);
+        Read("hosting_check", MepQaRead.HostingCheck);
         Read("electrical_circuits", ElectricalRead.ElectricalCircuits);
         // documents (phase 16): file facts, open / close / new (never saving a user's model), reads over several models
         Read("list_documents", DocumentActions.ListDocuments);

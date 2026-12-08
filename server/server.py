@@ -121,9 +121,10 @@ def _help(params: dict[str, Any]) -> dict[str, Any]:
             "bridgeVersion": live.get("bridgeVersion"),
             "revitVersion": live.get("revitVersion"),
             "editPermission": live.get("editPermission"),
-            "missingInPlugin": sorted((set(catalog.READ_ACTIONS) | {"edit"}) - plugin_actions)
+            # Worksharing actions are documented in their own list (catalog.WORKSHARE_ACTIONS), not with the reads.
+            "missingInPlugin": sorted((set(catalog.READ_ACTIONS) | set(catalog.WORKSHARE_ACTIONS) | {"edit"}) - plugin_actions)
                                + sorted(f"edit:{o}" for o in set(catalog.EDIT_OPS) - plugin_ops),
-            "undocumentedInCatalogue": sorted(plugin_actions - set(catalog.READ_ACTIONS) - {"edit"})
+            "undocumentedInCatalogue": sorted(plugin_actions - set(catalog.READ_ACTIONS) - set(catalog.WORKSHARE_ACTIONS) - {"edit"})
                                        + sorted(f"edit:{o}" for o in plugin_ops - set(catalog.EDIT_OPS)),
         }
     except BridgeError as exc:

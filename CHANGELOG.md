@@ -39,8 +39,11 @@ one against the code (docs/0.43.3-AUDIT-CHANGES.md lists what was taken, changed
   performance_adviser max_seconds is limited to 600; an edit result that cannot be written as JSON leaves a readable
   receipt (get_operation_status failed for that id afterwards); the "request too large" reply is no longer lost to a
   connection reset; a failure to update bridge.json at startup no longer stops the bridge from answering.
-- Not built: this version has not been compiled or packaged. The add-in changes were read, not run. Run
-  build_package.bat, then tests\run_live_v0433.bat in Revit, before installing or pushing.
+- Built for Revit 2024 and 2027 and tested: smoke test ALL OK; in Revit 2024 tests/live_v0433.py and
+  tests/live_v0432.py ALL CHECKS OK. Not yet run in Revit 2027 or from Gemini CLI / Antigravity.
+- help: the check of the installed add-in against the catalogue no longer reports checkout, relinquish,
+  reload_latest and sync_with_central as undocumented (they are documented with the worksharing actions). Found by
+  tests/live_v0432.py in Revit 2024; the fake Revit in the smoke test now lists them as the add-in does.
 
 ## 0.43.2 - 2026-12-05
 

@@ -72,7 +72,8 @@ def handle(method: str, params: dict):
                 "editingAllowed": STATE["editingAllowed"], "documentId": DOCUMENT_ID, "modelKey": MODEL_KEY}
     if method == "list_actions":
         return {"bridgeVersion": catalog.BRIDGE_VERSION, "revitVersion": "2027",
-                "actions": [{"name": n, "kind": "read"} for n in catalog.READ_ACTIONS] + [{"name": "edit", "kind": "write"}],
+                "actions": [{"name": n, "kind": "read"} for n in catalog.READ_ACTIONS] + [{"name": "edit", "kind": "write"}]
+                           + [{"name": n, "kind": "write"} for n in catalog.WORKSHARE_ACTIONS],   # as the add-in lists them
                 "editOperations": sorted(catalog.EDIT_OPS), "editPermission": permission()}
     if method == "get_edit_permission":
         return permission()

@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import os
 
-BRIDGE_VERSION = "0.42.1"   # keep plugin/BridgeInfo.cs in step; the tests check it
+BRIDGE_VERSION = "0.43.3"   # keep plugin/BridgeInfo.cs in step; the tests check it
 
 Entry = tuple[str, dict[str, str]]
 Group = dict[str, Entry]
@@ -28,6 +28,7 @@ LEVEL = "level name"
 CATEGORY_LIST = "one category or a list (aliases such as columns, beams, floors, walls, foundations, or Revit names)"
 VIEW = "view name or id; default: the active view"
 VIEWS = "list of view names / sheet numbers / ids; default: the active view"
+ONE_VIEW = "one view name / sheet number / id, used when views and sheets are not given"
 FOLDER = "full path of the output folder (created if missing)"
 OVERWRITE = "default false: an existing file makes the batch fail"
 SCOPE = {"view?": "only elements visible in this view", "level?": "only elements on this level"}
@@ -313,7 +314,7 @@ READ_GROUPS: dict[str, Group] = {
                        "and closed without saving. Per file: ok, seconds, the action's result or the error. Stops at max_seconds; continue "
                        "with resume_after.",
                        {"action?": "a read action, e.g. count_by_category, takeoff, model_health, list_warnings, check_names",
-                        "params?": "that action's parameters",
+                        "params?": "that action's parameters (units given on batch_read itself apply to an action that names none)",
                         "actions?": "instead of action: list of {action, params} run on each file while it is open (at most 20)", "folder?": "full folder path", "paths?": "full .rvt paths",
                         "pattern?": "default *.rvt", "recursive?": "default false", "max_files?": "default 20, at most 200",
                         "max_seconds?": "default 600", "resume_after?": "resumeAfter from the previous call"}),
@@ -342,7 +343,7 @@ READ_GROUPS: dict[str, Group] = {
     "Model QA and session": {
         "performance_adviser": ("Run Revit's Performance Adviser rules (Manage > Performance Adviser) on the model: per rule its description and "
                                 "findings with the elements involved.", {"rule_contains?": "only rules whose name contains this", "run?": "default true; false lists the rules",
-                                                                         "limit?": "elements per rule, default 50", "max_seconds?": "default 60"}),
+                                                                         "limit?": "elements per rule, default 50", "max_seconds?": "default 60, at most 600"}),
         "pick": ("Ask the user to pick in Revit while you wait: one element, several (they press Finish) or a point (in a view with a work plane). "
                  "Esc cancels (picked: false). Active model only; nothing is changed. Revit accepts no other request until the user "
                  "picks or presses Esc, so tell the user first.",
@@ -391,8 +392,10 @@ READ_GROUPS: dict[str, Group] = {
 
 # computed in the MCP server; they never reach the add-in under these names
 LOCAL_ACTIONS: Group = {
-    "help": ("This catalogue with every parameter. Pass topic to narrow it.",
-             {"topic?": "an action or edit operation name, a list of names, or a group title such as 'Quantities' or 'edit'"}),
+    "help": ("Without topic: every action and edit operation by group with its summary. With topic: what it does and "
+             "every parameter.",
+             {"topic?": "an action or edit operation name, a list of names, a group title such as 'Quantities', 'edit' "
+                        "(all edit operations) or 'all' (the whole catalogue with every parameter; large)"}),
     "qs_report": ("Write a QS workbook (.xlsx) on this computer: summary, concrete by grade and level, elements by type, steel tonnage, "
                   "rebar, formwork, QA (material problems, unjoined overlaps), notes. Reads only; writes the file.",
                   {"path": "full path of the .xlsx to write", "overwrite?": "default false", "level?": "only this level",
@@ -940,6 +943,7 @@ EDIT_GROUPS: dict[str, Group] = {
                             "mode?": "closed (default): each closed outline is a slab | outer: the outer outline of everything on 'layer' "
                                      "(give the slab edge, beam and column layers together) is one slab per separate area",
                             "opening_layer?": "mode outer: closed outlines on this layer inside the slab become openings (e.g. CE-VOID)",
+                            "opening_gap?": "mode outer: largest gap closed between the pieces of an opening outline; default 5 mm",
                             "cell?": "mode outer: grid size; default 25 mm",
                             "preview?": "mode outer: draw the outlines as model lines on the level instead of making slabs (to check them first)",
                             "offset?": "height offset from the level", "min_area?": "m2; default 1",
@@ -1348,7 +1352,8 @@ EDIT_GROUPS: dict[str, Group] = {
         "spaces_from_rooms": ("Create an MEP space for every placed room of a linked architectural model, on the host level at the same elevation, "
                               "with the room's name, number and height; the link is made room-bounding; regions that hold a space are skipped. Reports "
                               "spaces that are not enclosed.", {"link": "link instance id (list_links)", "levels?": "only these host levels",
-                                                                 "room_bounding?": "default true", "level_tolerance?": "default 50", "phase?": "phase name", "max?": "default 2000"}),
+                                                                 "room_bounding?": "default true", "level_tolerance?": "default 50", "phase?": "phase name", "max?": "default 2000",
+                                                                 "regions_if_no_rooms?": "default true: when the link has no placed rooms, a space in every enclosed region of the matching host levels"}),
         "hvac_zone_create": ("Create an HVAC zone holding the given spaces (all on one level). Revit 2024: an HVAC zone. Revit 2027: a "
                              "space-based system zone of a system zone type (type; create_type: true makes the type, its set points "
                              "left at Revit's defaults for the engineer to set).",
@@ -1425,27 +1430,33 @@ EDIT_GROUPS: dict[str, Group] = {
                         "Revit's API cannot unload CAD links.",
                         {"link": "Revit link (instance id, type id or file name)",
                          "for?": "everyone (default) | me: unload only for you in a workshared model"}),
-        "link_set": ("Change a link: pin / unpin it, overlay or attachment, relative or absolute path.",
+        "link_set": ("Change a link: pin / unpin it, overlay or attachment, relative or absolute path, room-bounding (its walls, floors, "
+                     "ceilings bound this model's rooms and spaces).",
                      {"link": "Revit link (instance id, type id or file name) or linked CAD file id",
                       "pinned?": "true / false", "attachment?": "overlay | attachment (Revit links)",
-                      "path_type?": "relative | absolute (Revit links)"}),
+                      "path_type?": "relative | absolute (Revit links)", "room_bounding?": "true / false (Revit links; for all instances of the link type)"}),
     },
     "Export and save": {
         "export_dwg": ("Export views / sheets to DWG (one file per view, named by name_template).",
-                       {"folder": FOLDER, "overwrite?": OVERWRITE, "views?": VIEWS, "sheets?": SHEETS, "name_template?": NAME_TEMPLATE}),
+                       {"folder": FOLDER, "overwrite?": OVERWRITE, "views?": VIEWS, "view?": ONE_VIEW, "sheets?": SHEETS,
+                        "name_template?": NAME_TEMPLATE}),
         "export_ifc": ("Export the model to IFC.", {**EXPORT, "version?": "IFC2x3CV2 (default), IFC4, IFC2x3, IFC4RV, ...", "view?": "export only what this view shows"}),
         "export_pdf": ("Export views / sheets to PDF: one combined file, or one file per sheet named by name_template.",
-                       {**EXPORT, "views?": VIEWS, "sheets?": SHEETS, "combine?": "default true, or false when name_template is given",
+                       {**EXPORT, "views?": VIEWS, "view?": ONE_VIEW, "sheets?": SHEETS,
+                        "combine?": "default true, or false when name_template is given",
                         "name_template?": NAME_TEMPLATE}),
         "export_nwc": ("Export to Navisworks (.nwc); needs the Navisworks exporter installed.", {**EXPORT, "view?": "a 3D view; default: the whole model"}),
-        "export_image": ("Export views to PNG images.", {**EXPORT, "views?": VIEWS, "width_px?": "default 2000"}),
+        "export_image": ("Export views to PNG images.", {**EXPORT, "views?": VIEWS, "view?": ONE_VIEW, "sheets?": SHEETS,
+                                                         "width_px?": "default 2000"}),
         "export_dwf": ("Export views / sheets to DWF: one merged file, or one file per view named by name_template.",
-                       {**EXPORT, "views?": VIEWS, "sheets?": SHEETS, "merged?": "default true", "name_template?": NAME_TEMPLATE}),
+                       {**EXPORT, "views?": VIEWS, "view?": ONE_VIEW, "sheets?": SHEETS, "merged?": "default true",
+                        "name_template?": NAME_TEMPLATE}),
         "export_fbx": ("Export a 3D view to FBX.", {**EXPORT, "view?": "a 3D view; default the active view"}),
         "export_gbxml": ("Export the model to gbXML from its building elements with the model's Energy Settings; an energy analysis model it needs "
                          "is made for the export and rolled back (the model is not changed).", {**EXPORT}),
         "export_dgn": ("Export views / sheets to DGN, one file per view.",
-                       {"folder": FOLDER, "overwrite?": OVERWRITE, "views?": VIEWS, "sheets?": SHEETS, "name_template?": NAME_TEMPLATE,
+                       {"folder": FOLDER, "overwrite?": OVERWRITE, "views?": VIEWS, "view?": ONE_VIEW, "sheets?": SHEETS,
+                        "name_template?": NAME_TEMPLATE,
                         "setup?": "a DGN export setup saved in the model; default: Revit's defaults, then the model's setups (the one used is reported)",
                         "seed?": "full path of a .dgn seed file (needed when the model has no DGN setup and Revit's defaults fail)"}),
         "export_step": ("Revit 2027: export what a 3D view shows to STEP (.stp).", {"folder": FOLDER, "name?": "default: the model name",
@@ -1527,10 +1538,10 @@ def _signatures(groups: dict[str, Group], summaries: bool = True) -> list[str]:
 
 
 def description_detail() -> str:
-    """How much the tool description spells out: 'full' (default: every action and edit operation with its summary
-    and parameters) or, with REVIT_MCP_DESCRIPTION=compact, names and parameter names only (about 40% of the text;
-    what each does comes from action='help')."""
-    return "compact" if os.environ.get("REVIT_MCP_DESCRIPTION", "").strip().lower() == "compact" else "full"
+    """How much the tool description spells out: 'compact' (default: names and parameter names only; what each does
+    comes from action='help') or, with REVIT_MCP_DESCRIPTION=full, every action and edit operation with its summary
+    and parameter descriptions (about three times the text, carried by every conversation)."""
+    return "full" if os.environ.get("REVIT_MCP_DESCRIPTION", "").strip().lower() == "full" else "compact"
 
 
 COMPACT_NOTE = (
@@ -1547,8 +1558,8 @@ def tool_description(mode: str = "all") -> str:
     if mode in ("all", "read"):
         out.append("Work with the model open in Autodesk Revit on this computer. Call with action=<name> and params={...}. "
                    "Export actions write files. Session and selection actions change application state. "
-                   "Parameters ending in ? are optional. action='help' returns every "
-                   "parameter description.")
+                   "Parameters ending in ? are optional. action='help' lists every action with its summary; "
+                   "with topic=<name> it returns every parameter description.")
         out.append(UNITS_NOTE)
         out.append(NO_DESIGN_NOTE)
         if not full:
@@ -1581,6 +1592,27 @@ def tool_description(mode: str = "all") -> str:
     return "\n".join(out)
 
 
+def op_keys(name: str) -> set[str]:
+    """Every key an edit operation of this name may carry (the catalogue's parameters, without the '?' marks)."""
+    return {key.rstrip("?") for key in EDIT_OPS[name][1]} | {"op"}
+
+
+def help_index() -> dict:
+    """help without a topic: every name by group with its summary, and how to ask for the parameters.
+    The whole catalogue with every parameter (topic 'all') is about two and a half times this size."""
+    def names(groups: dict[str, Group]) -> dict:
+        return {title: {name: summary for name, (summary, _) in group.items()} for title, group in groups.items()}
+
+    return {"how": "This lists names and summaries only. For parameters call help with topic=<name>, a list of up to 40 "
+                   "names, a group title (e.g. 'Quantities'), 'edit', or 'all' (everything; large).",
+            "units": UNITS_NOTE, "noDesign": NO_DESIGN_NOTE,
+            "readActions": names(READ_GROUPS),
+            "localActions": {name: summary for name, (summary, _) in LOCAL_ACTIONS.items()},
+            "edit": {"summary": EDIT_ACTION, "params": EDIT_PARAMS},
+            "editOperations": names(EDIT_GROUPS),
+            "worksharing": {"note": WORKSHARE_NOTE, "actions": {name: summary for name, (summary, _) in WORKSHARE_ACTIONS.items()}}}
+
+
 def help_data(topic: str | list[str] | None = None) -> dict:
     def full(entries: Group) -> dict:
         return {name: {"summary": summary, "params": params} for name, (summary, params) in entries.items()}
@@ -1597,6 +1629,9 @@ def help_data(topic: str | list[str] | None = None) -> dict:
         raise ValueError("topic must be a name or a list of names.")
     if topic is not None:
         topic = topic.strip().strip("[]")
+        if topic == "all":
+            topic = None
+    if topic is not None:
         # a group title as the tool description prints it, e.g. 'Quantities' or 'Model QA'
         for groups, kind in ((READ_GROUPS, "read actions"), (EDIT_GROUPS, "edit operations (use inside action 'edit')"),
                              (WORKSHARE_GROUPS, "worksharing actions")):

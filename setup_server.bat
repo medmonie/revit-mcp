@@ -41,6 +41,8 @@ echo Server ready. Add the "revit" entry of this file to Claude's configuration,
 echo   %SNIP%
 echo (Claude desktop: Settings ^> Developer ^> Edit Config), then restart Claude completely.
 echo For local Codex, merge codex_config_snippet.toml into your Codex config.toml.
+echo For Gemini CLI, merge gemini_config_snippet.json into ~/.gemini/settings.json; for Antigravity,
+echo antigravity_config_snippet.json into ~/.gemini/config/mcp_config.json.
 echo.
 type "%SNIP%"
 pause

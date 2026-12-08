@@ -157,9 +157,9 @@ internal sealed class FailureCollector : IFailuresPreprocessor
     private static IEnumerable<long> failing(FailureMessageAccessor f, ICollection<ElementId> ids) =>
         (ids ?? new List<ElementId>()).Concat(f.GetAdditionalElementIds()).Select(i => i.Value).Distinct();
 
-    private bool IsRegisteredPair(FailureMessageAccessor failure, ICollection<ElementId> failing)
+    private bool IsRegisteredPair(FailureMessageAccessor failure, ICollection<ElementId> failingIds)
     {
-        var ids = failing.Concat(failure.GetAdditionalElementIds()).Select(id => id.Value).Distinct().Take(3).ToArray();
+        var ids = failing(failure, failingIds).Take(3).ToArray();   // null-safe, like the rest of the collector
         return ids.Length == 2 && JoinPairs.Contains((Math.Min(ids[0], ids[1]), Math.Max(ids[0], ids[1])));
     }
 

@@ -2,6 +2,136 @@
 
 
 
+
+
+
+## 0.43.3 - 2026-12-08
+
+Gemini CLI and Google Antigravity as clients, and the fixes taken from Gemini's audit of 0.43.2 after checking each
+one against the code (docs/0.43.3-AUDIT-CHANGES.md lists what was taken, changed and left out, and why).
+- Gemini CLI and Antigravity: install.bat adds revit to ~/.gemini/settings.json (%GEMINI_CLI_HOME% respected) and to
+  Antigravity's ~/.gemini/config/mcp_config.json and ~/.gemini/antigravity/mcp_config.json, each when present, with
+  REVIT_MCP_SPLIT = "1" as for Codex and a one-hour tool timeout in each client's own key: "timeout": 3600000 (ms;
+  Gemini CLI's default is 10 minutes) and "timeoutSeconds": 3600 (Antigravity's default stops a call after 180 s).
+  A longer timeout or a REVIT_MCP_SPLIT the user set is kept. uninstall.bat removes the entries. Snippets:
+  gemini_mcp_config_snippet.json and antigravity_mcp_config_snippet.json next to the server; setup_server.bat writes
+  gemini_config_snippet.json and antigravity_config_snippet.json. Not yet run from either client: see the audit record.
+- Codex / ChatGPT settings: variables the user added under [mcp_servers.revit.env] survive a reinstall (they were
+  dropped); the generated codex_config_snippet.toml has the two timeouts it lacked.
+- A repeated operation_id that Revit has not finished, or whose result it no longer keeps, is refused with its state
+  (queued, running, result_expired) and a pointer to get_operation_status. It used to come back as a non-error with
+  an empty result.
+- A read whose MCP request was cancelled or timed out stops waiting for Revit within a second, which frees its worker
+  thread (a cancelled batch_read held one for up to 55 minutes). Edits still wait, so their outcome is recorded.
+- room_report: totals per finish match the finish through its cell, case-sensitively. A finish with a double quote
+  (5/8" GWB) broke the formula; one with * ? or a leading > < = was read as a pattern or a comparison; 'Paint' and
+  'PAINT' were each given the sum of both. A model without rooms reported 1 room (the header was counted); empty
+  note rows are left out. mep_report: no reversed range when there are no runs. Warning text is written as text.
+- params_from_excel: a workbook re-saved by a tool that writes no sheet dimension gives short rows; a cleared last
+  parameter cell was then dropped without a word, and an empty last baseline raised IndexError. Rows are padded.
+- excel_to_model: a wall whose top_level is the number 0 is no longer grouped with walls that have none; a slab
+  corner 'nan' or 'inf' is refused with the row, not later as a JSON error.
+- Workbook paths with ':' after the drive letter (an NTFS alternate data stream, C:\Folder\a:b.xlsx) are refused.
+- limit on params_to_excel and room_report must be a whole number of at least 1 (0 meant the default, true meant 1).
+- model_close with discard_changes reports unread keys as ignoredParams like other actions; params_from_excel and
+  excel_to_model check document_id and operation_id like edit does.
+- Add-in: batch_read passes its own units to a step that names none (such a step answered in mm);
+  performance_adviser max_seconds is limited to 600; an edit result that cannot be written as JSON leaves a readable
+  receipt (get_operation_status failed for that id afterwards); the "request too large" reply is no longer lost to a
+  connection reset; a failure to update bridge.json at startup no longer stops the bridge from answering.
+- Not built: this version has not been compiled or packaged. The add-in changes were read, not run. Run
+  build_package.bat, then tests\run_live_v0433.bat in Revit, before installing or pushing.
+
+## 0.43.2 - 2026-12-05
+
+Server-side fixes from the 0.43.0 audit (claude/AUDIT_revit_mcp_0.43.0.md): M2, M4, L12, L14. The add-in is unchanged
+apart from its version number.
+- M2 tool description: compact is now the default (names and parameter names, about 28,000 characters instead of
+  79,000). REVIT_MCP_DESCRIPTION=full restores the full text. help without a topic returns every action and edit
+  operation by group with its summary (about 64,000 characters instead of 158,000); parameters come with a
+  topic as before, and topic 'all' returns the whole catalogue.
+- M4 unknown edit parameters: an edit operation carrying a key the catalogue does not list for it is refused before
+  anything is sent, dry run or not, with the nearest known name and the operation's parameters. Such an edit used to
+  run without the option, commit, and report it afterwards. REVIT_MCP_LENIENT_PARAMS=1 restores that. Reads still
+  report unknown options as ignoredParams.
+- Catalogue: three parameters the add-in reads were not listed and would now have been refused: view on export_dwg,
+  export_pdf, export_dwf, export_dgn and export_image (one view when views is not given), sheets on export_image,
+  opening_gap on slabs_from_cad (mode outer, default 5 mm).
+- tools/op_keys_check.py: reads the add-in sources and fails when a handler reads a parameter the catalogue does not
+  list. The smoke test runs it. It is a text scan: 76 documented parameters in 22 operations are read through helpers
+  it cannot follow (--all lists them).
+- L12 server/constraints.txt pins all 46 packages the exe is built from (taken from server\.venv);
+  build_package.bat installs with it.
+- L14 params_from_excel on a workbook without a Parameters sheet says so and names the sheets it found.
+- Not built: this version has not been compiled or packaged. Run build_package.bat before installing or pushing.
+
+## 0.43.1 - 2026-12-05
+
+Fixes from the 0.43.0 protocol and code audit (claude/AUDIT_revit_mcp_0.43.0.md).
+- H1 document_id: each open model gets its own token. Two detached copies of one workshared model (same creation
+  GUID, no path) had the same document_id, so a read, model_close or edit could reach the other copy. The open counter
+  and its three Revit event subscriptions are gone; a close and reopen still gives a new id. Checked live in Revit
+  2024: Revit names detached copies uniquely (h1_model_detached, h1_model_detached_1), so the collision did not occur
+  there; the token keeps ids unique without relying on that. Two new in-memory projects from one template have
+  different creation GUIDs.
+- H2 edits after a model switch: an edit without document_id is refused once when the active model differs from the
+  one this server last saw (by ping, an edit, or model_open / model_new / model_close), with both model names.
+- M3 result size: results are compact JSON (about half the size); a read over REVIT_MCP_MAX_RESULT_CHARS (default
+  300,000; 0 = off) is refused with an outline of what it holds. Edit results are never held back.
+- L1 the server leaves within 3 s after the client closes, even with a call still waiting on Revit.
+- L2 a line on stdin that is not JSON-RPC is noted on stderr (it was answered with a log notification the server does
+  not declare).
+- L5 watch_start resolves the category before registering its updater (a bad category left an unreachable updater).
+- L6 a null failing-element list no longer throws inside Revit's failure handling.
+- L7 MCP Status shows a failure to make this Revit the default in its dialog instead of Revit's command error.
+- L9 model_new closes the new document when saving the scratch file fails.
+- L11 an unreadable bridge request reports the parser's message.
+
+## 0.43.0 - 2026-12-04
+
+The three follow-ups from the 0.42.2 tests, and an empty-NWC guard.
+- mep_slope_set works on Revit 2027: tested by dry runs on Autodesk's Snowdon Towers Sample Plumbing (connected 3-run
+  chains and single runs re-sloped from 2.083 % to 1.5 %, every connection kept; Revit refuses chains whose end fittings join runs it cannot move, and says so in revitErrors). The refusal seen in 0.42.2 ('Elements
+  need to be disconnected') came from one upgraded project's runs and is reported in revitErrors as before. Moving the
+  fittings instead was tried and dropped: Revit 2027 translates the connected runs with them, so the slope stays.
+- link_set: room_bounding true / false on a Revit link type (its walls, floors, ceilings bound this model's rooms
+  and spaces).
+- spaces_from_rooms: a link with no placed rooms now gets a space in every enclosed region of the matching host
+  levels (regions_if_no_rooms, default true; Revit's default names and numbers); false keeps the old refusal.
+- export_nwc: counts the model elements the exporter will see and refuses when there are none (cameras and section boxes do not count; a structural
+  template's 3D view hides non-structural walls, so 0.42.2's test NWC held only a Levels node: checked in
+  Navisworks 2027); the result reports modelElements.
+
+## 0.42.2 - 2026-12-04
+
+Fixed
+- Allowed folders: a path through a junction or symbolic link was accepted. PathPolicy.IsLink read the reparse tag from
+  the wrong offset (WIN32_FIND_DATAW was declared without Pack = 4, so the CLR padded the FILETIMEs to 8 bytes and
+  dwReserved0 read dwReserved1). Found by the Windows check on a real junction (tests/live_v0421_win.py).
+Tests
+- tests/export_publication_test.ps1: an existing target is refused before anything moves and leaves no staging folder
+  (the test still expected the old leftover recovery folder).
+- tests/live_v0421_win.py + run_live_v0421_win.bat: family_create overwrite, export into an existing target, allowed
+  folders (inside, through a junction, outside), watch_changes with a small limit; on a scratch project.
+- tests/live_v042b.py: the 0.42 MEP checks on any open E / HV / PL / FF set, any Revit year (no fixed element ids).
+- tests/live_step5_links.py: HV with the block B architecture and structure models linked (in memory, never saved).
+- tests/live_step6_nwc.py: a scratch exported to NWC and linked as a coordination model (Revit 2027).
+
+Tested live (2026-12-04)
+- Offline on the PC: smoke, stdio protocol and the three PowerShell 7 harnesses (receipts, main thread, publication).
+- Revit 2027, scratch: family_create overwrite, export into an existing target (nothing published, no staging
+  folder), allowed folders (inside / junction refused / outside refused), watch_changes limit 2 (6 of 6 over 4 calls).
+- Revit 2027, NWC: export_nwc, coordination_model_link (origin), coordination_models, override colour /
+  transparency / visibility, reload, unload. The NWC's geometry was not checked in Navisworks.
+- Revit 2027, Task 05 detached E / HV / PL / FF (upgraded in memory, unsaved): counts by level, unwired-load levels,
+  run slope and reference level, hosting_check (E: 1,521 of 1,526 hosted families orphaned), sprinklers. Known
+  limit: mep_slope_set on connected runs is refused by Revit 2027 ('Elements need to be disconnected'); Revit 2024
+  re-slopes the same runs. Nothing changed.
+- Revit 2024, HV + block B architecture and structure links: both linked; clearances to linked ceilings (389) and
+  beams (47); 108 crossings through the linked structure; link_clashes 2,014 host elements, 584 clashes; a space
+  at a linked ceiling's centre enclosed by the linked walls (3.8477 m2, dry run, link room-bounding). The
+  architecture model has no placed rooms, no stacked wall or building pad types; HV has no air terminals.
+
 ## 0.42.1 - 2026-11-30
 
 Merge of the ChatGPT audit (its copy of 0.42.0) and the fixes from the re-audit of the merged code. No new actions.

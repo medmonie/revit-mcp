@@ -122,11 +122,12 @@ def build(call: Callable[..., Any], params: dict[str, Any]) -> dict[str, Any]:
     s.cell(row=r, column=3, value="Pieces").font = Font(bold=True)
     r += 1
     n = sheets_rows["By system"] + 1
+    has_runs = sheets_rows["By system"] > 0     # without rows the range would be A2:A1, which Excel reads as A1:A2
     totals = {}
     for t in quantities["system"].get("totalsByCategory", []):
         literal_cell(s, r, 1, t["category"])
-        s.cell(row=r, column=2, value=f"=SUMIF('By system'!A2:A{n},A{r},'By system'!D2:D{n})").number_format = NUM
-        s.cell(row=r, column=3, value=f"=SUMIF('By system'!A2:A{n},A{r},'By system'!C2:C{n})").number_format = INT
+        s.cell(row=r, column=2, value=f"=SUMIF('By system'!A2:A{n},A{r},'By system'!D2:D{n})" if has_runs else 0).number_format = NUM
+        s.cell(row=r, column=3, value=f"=SUMIF('By system'!A2:A{n},A{r},'By system'!C2:C{n})" if has_runs else 0).number_format = INT
         totals[t["category"]] = t["lengthM"]
         r += 1
     r += 1
@@ -141,7 +142,7 @@ def build(call: Callable[..., Any], params: dict[str, Any]) -> dict[str, Any]:
         s.cell(row=r, column=1, value="Attention").font = Font(bold=True, size=12)
         for w in warnings:
             r += 1
-            s.cell(row=r, column=1, value=w).fill = WARN_FILL
+            literal_cell(s, r, 1, w).fill = WARN_FILL
     s.column_dimensions["A"].width = 34
     s.column_dimensions["B"].width = 60
 

@@ -82,7 +82,9 @@ internal static class PathPolicy
         catch (Exception ex) when (ex is DllNotFoundException || ex is EntryPointNotFoundException) { return true; }
     }
 
-    [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential, CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+    // WIN32_FIND_DATAW packs its FILETIMEs at 4 bytes. Without Pack = 4 the CLR aligns the longs at 8, every field after
+    // dwFileAttributes moves by 4 and dwReserved0 (the reparse tag) reads dwReserved1, so a junction looked like no link.
+    [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential, CharSet = System.Runtime.InteropServices.CharSet.Unicode, Pack = 4)]
     private struct FindData
     {
         public uint dwFileAttributes;

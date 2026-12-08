@@ -207,6 +207,14 @@ def several_open(target: Connection) -> str:
 # Methods that change the model or the central model: one Revit only, a document_id and an operation_id receipt.
 WRITE_METHODS = {"edit", "sync_with_central", "reload_latest", "relinquish", "checkout"}
 
+# What the add-in answers when a write repeats an operation_id it has not finished or no longer keeps the result of
+# (plugin/Bridge/EditReceipts.cs returns the receipt). None of them is a result; each is refused with its meaning.
+REPLAYED_STATES = {
+    "queued": "is already waiting for Revit under that id.",
+    "running": "is still running in Revit under that id.",
+    "result_expired": "finished earlier in this Revit session and its result is no longer kept.",
+}
+
 # Every write this server process dispatched, newest last. A client that timed out or cancelled never saw the reply,
 # and with it the generated operation_id; get_operation_status without an id reads this list, so the outcome can be
 # checked before anything is sent again.
@@ -241,23 +249,59 @@ def recent_operations() -> list[dict[str, Any]]:
         return [dict(entry) for entry in reversed(_journal)]
 
 
+# The model each Revit (by pid) was last seen with as active, as (documentId, title). A write without document_id is
+# pinned to the active model when it is sent; if the user activated another model since this server last looked, the
+# element ids Claude read belong to the other model. Such a write is refused once (the new model is then remembered).
+# A ping, a write with an explicit document_id and an action that changes the active model update it.
+_active_seen: dict[int, tuple[str, str | None]] = {}
+_active_lock = Lock()
+ACTIVE_CHANGERS = {"model_new", "model_open", "model_close"}
+
+
+def _seen(pid: int, document_id: str | None, title: str | None = None) -> tuple[str, str | None] | None:
+    """Remember the active model of this Revit; return what was remembered before."""
+    with _active_lock:
+        before = _active_seen.get(pid)
+        if document_id:
+            _active_seen[pid] = (document_id, title)
+        else:
+            _active_seen.pop(pid, None)
+        return before
+
+
 def call(method: str, params: dict[str, Any] | None = None, timeout: float = READ_TIMEOUT,
          connection: Path | Connection | None = None, report_unread: bool = False) -> Any:
     """report_unread: keep the add-in's list of request keys its handler never read, as result['unreadParams']."""
+    return _call(method, params, timeout, connection, report_unread)
+
+
+def _call(method: str, params: dict[str, Any] | None, timeout: float, connection: Path | Connection | None,
+          report_unread: bool, record: bool = True) -> Any:
     checkpoint()
     target = connection if isinstance(connection, Connection) else pin(connection)
     args = dict(params or {})
     edit = method in WRITE_METHODS
+    explicit_id = False
     if edit:
         if target.others:
             raise BridgeError(several_open(target))
         if target.protocol != BRIDGE_PROTOCOL:
             raise BridgeError("This Revit is running an incompatible add-in. Install the matching bridge and restart Revit before editing.")
         if "document_id" not in args:
-            document_id = call("ping", connection=target).get("documentId")
+            info = _call("ping", None, READ_TIMEOUT, target, False, record=False)
+            document_id = info.get("documentId")
             if not document_id:
                 raise BridgeError("Open the intended Revit model before editing.")
+            before = _seen(target.pid, document_id, info.get("activeModel"))
+            if before is not None and before[0] != document_id:
+                raise BridgeError(
+                    f"The active Revit model changed from '{before[1] or 'the model read before'}' to "
+                    f"'{info.get('activeModel')}' since Claude last looked. Nothing was sent: element ids read from one "
+                    "model mean other elements in another. Re-read what the edit needs in the active model (or pass the "
+                    "intended document_id) and send it again.")
             args["document_id"] = document_id
+        else:
+            explicit_id = True
         args.setdefault("operation_id", uuid.uuid4().hex)
     request = {"id": uuid.uuid4().hex, "token": target.token, "method": method, "params": args}
     text = json.dumps(request, sort_keys=True, allow_nan=False)
@@ -290,11 +334,21 @@ def call(method: str, params: dict[str, Any] | None = None, timeout: float = REA
             deadline = time.monotonic() + timeout
             line = bytearray()
             while len(line) <= MAX_REPLY_BYTES:
+                # A read whose MCP request was cancelled or timed out has nobody to answer: stop waiting, so its
+                # worker thread and socket are released here instead of being held until Revit replies (batch_read: up to
+                # 55 min). A write keeps waiting, so the journal records what Revit did with it.
+                if not edit and ended():
+                    raise RuntimeError("The MCP request ended while waiting for Revit.")
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
                     raise socket.timeout()
-                sock.settimeout(remaining)
-                chunk = sock.recv(min(65536, MAX_REPLY_BYTES + 1 - len(line)))
+                sock.settimeout(remaining if edit else min(remaining, 1.0))
+                try:
+                    chunk = sock.recv(min(65536, MAX_REPLY_BYTES + 1 - len(line)))
+                except socket.timeout:
+                    if edit:
+                        raise
+                    continue        # a 1 s slice of a read: check the request and the deadline again
                 if not chunk:
                     break
                 line.extend(chunk)
@@ -332,6 +386,22 @@ def call(method: str, params: dict[str, Any] | None = None, timeout: float = REA
         raise transport_error("Revit sent an invalid result object.")
     if edit and result.get("state") == "outcome_unknown":
         raise transport_error(str(result.get("error") or "Edit stopped after dispatch."))
+    if edit and result.get("state") in REPLAYED_STATES:
+        # The add-in already holds this operation_id and ran nothing: it answered with the receipt, not with a result.
+        state = result["state"]
+        _journal_close(entry, state)
+        raise BridgeError(f"operation_id={args['operation_id']!r} {REPLAYED_STATES[state]} Nothing was run again. "
+                          f"Call get_operation_status with that operation_id and pid={target.pid} before sending the "
+                          "edit under a new operation_id.", args["operation_id"], target.pid)
+    if explicit_id:
+        with _active_lock:      # keep the title a ping recorded for this model: the 'model changed' message names it
+            known = _active_seen.get(target.pid)
+            if known is None or known[0] != args["document_id"]:
+                _active_seen[target.pid] = (args["document_id"], None)   # the add-in accepted it as the active model
+    if record and method == "ping" and isinstance(result, dict):
+        _seen(target.pid, result.get("documentId"), result.get("activeModel"))
+    elif method in ACTIVE_CHANGERS:
+        _seen(target.pid, None)   # the active model may have changed: the next write starts afresh
     if method == "ping" and target.others and isinstance(result, dict):
         result = {**result, "otherRevitSessions": list(target.others), "note": several_open(target).replace(
             "Edits are refused", "This answer comes from the default one; edits are refused")}

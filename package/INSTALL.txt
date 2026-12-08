@@ -1,6 +1,7 @@
 Revit MCP bridge - quick install (Revit 2024 / 2027)
 
-Needed on this PC: Autodesk Revit 2024 and/or 2027, and an MCP client (Claude Desktop, ChatGPT desktop or Codex).
+Needed on this PC: Autodesk Revit 2024 and/or 2027, and an MCP client (Claude Desktop, ChatGPT desktop, Codex, Gemini CLI
+or Google Antigravity).
 Nothing else: the package includes the MCP server as one exe. Python and the .NET SDK are only for building from source.
 
 1. Close Revit, and quit Claude Desktop completely (tray icon > Quit): while it runs it can write its own copy of
@@ -11,9 +12,11 @@ Nothing else: the package includes the MCP server as one exe. Python and the .NE
    - installs the add-in for each Revit it finds (%APPDATA%\Autodesk\Revit\Addins\<year>\),
    - installs the server: %LOCALAPPDATA%\RevitMcpBridge\revit-mcp-server.exe,
    - adds "revit" to Claude Desktop (every claude_desktop_config.json it uses, including the one Claude Desktop 6.x
-     reads in %LOCALAPPDATA%\Claude-Data\claude_*\; also when Claude Desktop was never started) and Codex
-     (~/.codex/config.toml), keeping your other servers (civil3d ...); the old file is saved next to it as
-     .bak-<date>. The window and install_result.txt list each file changed, or why one could not be.
+     reads in %LOCALAPPDATA%\Claude-Data\claude_*\; also when Claude Desktop was never started), Codex
+     (~/.codex/config.toml), Gemini CLI (~/.gemini/settings.json) and Google Antigravity
+     (~/.gemini/config/mcp_config.json), each when it is installed, keeping your other servers (civil3d ...); the old
+     file is saved next to it as .bak-<date>. The window and install_result.txt list each file changed, or why one
+     could not be.
 3. Start Claude Desktop again.
 4. Start Revit. When it asks about loading "Revit MCP bridge", choose Always Load. A Claude MCP panel appears on the
    Add-Ins tab.
@@ -27,11 +30,17 @@ If install.bat could not change a client's settings, add this by hand (snippets 
     "revit": { "command": "C:\\Users\\<you>\\AppData\\Local\\RevitMcpBridge\\revit-mcp-server.exe" }
   Codex and the ChatGPT desktop app (~/.codex/config.toml): the lines in codex_mcp_config_snippet.toml next to the
   server (command, startup_timeout_sec = 30, tool_timeout_sec = 3600: long edits outlast the 60 s default).
+  Gemini CLI (~/.gemini/settings.json): the "revit" entry of gemini_mcp_config_snippet.json next to the server
+  ("timeout": 3600000, in milliseconds; the default is 10 minutes). /mcp in Gemini CLI shows the server; in a folder
+  Gemini CLI does not trust, a local server stays Disconnected until you trust the folder.
+  Google Antigravity (~/.gemini/config/mcp_config.json): the "revit" entry of antigravity_mcp_config_snippet.json
+  ("timeoutSeconds": 3600; the default stops a tool call after 180 s, shorter than many edits). Restart Antigravity.
 
 Permissions
 - Your MCP client asks before it uses the tool. Revit asks once per session, at the first edit.
 - Add-Ins > Claude MCP > Allow Editing allows editing without the dialog; Stop Editing switches it off.
 
 Updating: close Revit and the MCP client, run the new install.bat, then start both again.
-Uninstall: run uninstall.bat (removes the add-in, the server and the revit entry from Claude Desktop and Codex).
+Uninstall: run uninstall.bat (removes the add-in, the server and the revit entry from Claude Desktop, Codex, Gemini CLI
+and Antigravity).
 Log of the last install: install_result.txt next to install.bat.

@@ -31,9 +31,11 @@ for %%Y in (2024 2027) do call :release %%Y || goto fail
 if "%FOUND%"=="0" goto fail
 
 echo [2/5] server exe >> "%LOG%"
-%PY% -m pip install -r server\requirements.txt pyinstaller >> "%LOG%" 2>&1 || goto fail
+rem server\constraints.txt pins every package the exe is built from, so two builds of one source give the same exe
+%PY% -m pip install -r server\requirements.txt pyinstaller -c server\constraints.txt >> "%LOG%" 2>&1 || goto fail
 %PY% -m PyInstaller --onefile --noconfirm --name revit-mcp-server --collect-all mcp --paths server ^
-  --hidden-import catalog --hidden-import stdio_protocol --hidden-import bridge_client --hidden-import excel_io --hidden-import qs_report ^
+  --hidden-import catalog --hidden-import stdio_protocol --hidden-import bridge_client --hidden-import client_config --hidden-import request_lifetime ^
+  --hidden-import excel_io --hidden-import qs_report ^
   --hidden-import bbs_report --hidden-import mep_report --hidden-import room_report --hidden-import xlsx_util --collect-submodules openpyxl ^
   --distpath "%OUT%" --workpath "%STAGE%\_work" --specpath "%STAGE%\_work" server\server.py >> "%LOG%" 2>&1 || goto fail
 if not exist "%OUT%\revit-mcp-server.exe" goto fail
@@ -50,7 +52,7 @@ echo [5/5] source zip >> "%LOG%"
 set "SRC=%STAGE%\_src\revit-mcp"
 robocopy . "%SRC%" /E /NFL /NDL /NJH /NJS /XD dist bin obj .venv __pycache__ .git .vs results refs prebuilt ^
   /XF local.props build_result.txt setup_result.txt package_build.txt publish_result.txt install_result.txt release_result.txt ^
-  claude_config_snippet.json codex_config_snippet.toml publish_to_github.bat commit_message.txt *.user *.suo *.zip *.old* >> "%LOG%" 2>&1
+  claude_config_snippet.json codex_config_snippet.toml gemini_config_snippet.json antigravity_config_snippet.json publish_to_github.bat commit_message.txt *.user *.suo *.zip *.old* >> "%LOG%" 2>&1
 if errorlevel 8 goto fail
 powershell -NoProfile -Command "Compress-Archive -Path '%STAGE%\_src\revit-mcp' -DestinationPath '%STAGE%\RevitMcp-source.zip' -Force" >> "%LOG%" 2>&1 || goto fail
 rmdir /s /q "%STAGE%\_src"

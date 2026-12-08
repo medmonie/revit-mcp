@@ -20,7 +20,8 @@ internal static class DocumentActions
         return Owned.FirstOrDefault(entry => entry.doc.Equals(doc)).source;
     }
 
-    private static void ForgetClosed() => Owned.RemoveAll(entry => !entry.doc.IsValidObject);
+    private static void ForgetClosed() =>
+        Owned.RemoveAll(entry => { try { return !entry.doc.IsValidObject; } catch { return true; /* a disposed document */ } });
 
     public static string ScratchFolder => Path.Combine(Path.GetTempPath(), "RevitMcpScratch");
 
@@ -217,7 +218,13 @@ internal static class DocumentActions
         }
         string path = Path.Combine(ScratchFolder, "scratch_" + Guid.NewGuid().ToString("N") + ".rvt");
         Owned.Add((doc, path));
-        doc.SaveAs(path, new SaveAsOptions { OverwriteExistingFile = false });
+        try { doc.SaveAs(path, new SaveAsOptions { OverwriteExistingFile = false }); }
+        catch
+        {
+            try { doc.Close(false); } catch { /* the save error is the one to report */ }
+            ForgetClosed();
+            throw;
+        }
         if (!doc.Close(false)) throw new InvalidOperationException("Revit did not close the new scratch document.");
         ForgetClosed();
         var ui = rc.App.OpenAndActivateDocument(path);
@@ -268,6 +275,10 @@ internal static class DocumentActions
         int failed = 0;
         var sw = Stopwatch.StartNew();
         string last = null;
+        // Every action starts with U.Set(its parameters), so a step that names no units would answer in mm whatever
+        // units batch_read itself was given. Such a step inherits them.
+        string units = U.Name;
+        Obj StepArgs(Obj given) => given.ContainsKey("units") ? new Obj(given) : new Obj(given) { ["units"] = units };
         foreach (var path in files.Skip(start).Take(max))
         {
             if (last != null && sw.Elapsed.TotalSeconds > maxSeconds) break;
@@ -279,7 +290,7 @@ internal static class DocumentActions
                 var sub = new Rc(rc.App) { Target = doc };
                 if (steps.Count == 1)
                 {
-                    var res = Registry.RunRead(steps[0].action, sub, new Obj(steps[0].args));
+                    var res = Registry.RunRead(steps[0].action, sub, StepArgs(steps[0].args));
                     results.Add(new { file = Path.GetFileName(path), path, title = doc.Title, ok = true, seconds = Math.Round(one.Elapsed.TotalSeconds, 1), result = res });
                 }
                 else
@@ -289,7 +300,7 @@ internal static class DocumentActions
                     foreach (var st in steps)
                     {
                         string key = each.ContainsKey(st.action) ? $"{st.action} ({each.Count + 1})" : st.action;
-                        try { each[key] = Registry.RunRead(st.action, sub, new Obj(st.args)); }
+                        try { each[key] = Registry.RunRead(st.action, sub, StepArgs(st.args)); }
                         catch (Exception ex) { each[key] = new { error = ex.Message }; allOk = false; }
                     }
                     if (!allOk) failed++;

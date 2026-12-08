@@ -1,6 +1,7 @@
 @echo off
 rem Removes the Revit MCP bridge: the add-in from every Revit year, the server, and the "revit" entry of Claude
-rem Desktop and Codex (their other servers and settings are kept; each file is backed up first).
+rem Desktop, Codex / ChatGPT desktop, Gemini CLI and Antigravity (their other servers and settings are kept; each file
+rem is backed up first).
 setlocal
 cd /d "%~dp0"
 tasklist /fi "imagename eq Revit.exe" | find /i "Revit.exe" >nul && (echo Close Revit first, then run uninstall.bat again. & pause & exit /b 1)
@@ -22,7 +23,8 @@ if not exist "%TOOL%" set "TOOL=%LOCALAPPDATA%\RevitMcpBridge\revit-mcp-server.e
 if exist "%TOOL%" ("%TOOL%" --remove-clients) else (powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0configure_clients.ps1" -Remove)
 set "SRV=%LOCALAPPDATA%\RevitMcpBridge"
 del /q "%SRV%\revit-mcp-server.exe" "%SRV%\claude_desktop_config_snippet.json" "%SRV%\codex_mcp_config_snippet.toml" 2>nul
+del /q "%SRV%\gemini_mcp_config_snippet.json" "%SRV%\antigravity_mcp_config_snippet.json" 2>nul
 echo.
 echo Uninstalled. The audit log stays in %SRV% (delete the folder if you do not need it).
-echo Restart Claude Desktop. In ChatGPT desktop, remove the revit server under Settings ^> MCP servers.
+echo Restart Claude Desktop (and Gemini CLI / Antigravity if you use them). In ChatGPT desktop, remove the revit server under Settings ^> MCP servers.
 pause

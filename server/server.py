@@ -10,6 +10,7 @@ without allowing edits in the Claude app.
 """
 from __future__ import annotations
 
+import difflib
 import json
 import os
 import time
@@ -58,10 +59,11 @@ class RevitServer(FastMCP):
 
     async def list_tools(self):
         definitions = await super().list_tools()
-        self._input_validators = {}
+        validators = {}
         for tool in definitions:
             tool.inputSchema = {**tool.inputSchema, "additionalProperties": False}
-            self._input_validators[tool.name] = Draft202012Validator(tool.inputSchema)
+            validators[tool.name] = Draft202012Validator(tool.inputSchema)
+        self._input_validators = validators     # replaced whole: a failure above leaves the previous set in place
         return definitions
 
     async def call_tool(self, name, arguments):
@@ -101,9 +103,13 @@ async def _heartbeat(ctx: Context) -> None:
 
 
 def _help(params: dict[str, Any]) -> dict[str, Any]:
-    data = catalog.help_data(params.get("topic"))
-    if params.get("topic"):
-        return data
+    topic = params.get("topic")
+    if topic:
+        data = catalog.help_data(topic)
+        if not (isinstance(topic, str) and topic.strip().strip("[]") == "all"):
+            return data
+    else:
+        data = catalog.help_index()     # names and summaries; the whole catalogue is topic 'all'
     # Tell Claude when the installed add-in and this catalogue disagree (e.g. after updating only one of them).
     try:
         live = call("list_actions")
@@ -267,6 +273,31 @@ def _note_ignored(name: str, params: dict[str, Any], result: Any) -> Any:
     return result
 
 
+def _lenient_params() -> bool:
+    return os.environ.get("REVIT_MCP_LENIENT_PARAMS", "").strip().lower() in ("1", "true", "yes")
+
+
+def _check_operation_keys(ops: list[dict[str, Any]]) -> None:
+    """Refuse an edit batch that carries a key the catalogue does not list for its operation, before anything is sent.
+
+    Such a key is a misspelling or an option that does not exist. The add-in would not read it, so the operation would
+    run without it and commit; the mistake was only reported afterwards (ignoredParams). REVIT_MCP_LENIENT_PARAMS=1
+    restores that behaviour.
+    """
+    for index, op in enumerate(ops, 1):
+        known = catalog.op_keys(op["op"])
+        extra = sorted(key for key in op if key not in known)
+        if not extra:
+            continue
+        hints = []
+        for key in extra:
+            close = difflib.get_close_matches(key, sorted(known - {"op"}), n=1, cutoff=0.75)
+            hints.append(f"'{key}'" + (f" (did you mean '{close[0]}'?)" if close else ""))
+        raise ValueError(f"Operation {index} ({op['op']}): unknown parameter{'s' if len(extra) > 1 else ''} {', '.join(hints)}. "
+                         f"Nothing was sent. {op['op']} takes: {', '.join(catalog.EDIT_OPS[op['op']][1]) or 'no parameters'} "
+                         "(? marks an optional one).")
+
+
 def _recent_operations() -> dict[str, Any]:
     """get_operation_status without an id: the writes this server dispatched, each checked again in its Revit."""
     operations = bridge_client.recent_operations()
@@ -328,6 +359,12 @@ LOCAL_EDIT = {
 }
 
 
+def _check_ids(params: dict[str, Any]) -> None:
+    for key in ("document_id", "operation_id"):
+        if key in params and (not isinstance(params[key], str) or not params[key]):
+            raise ValueError(f"{key} must be a non-empty text when given.")
+
+
 def _dispatch(action: str, params: dict[str, Any] | None, allow_read: bool, allow_edit: bool) -> Any:
     params = {} if params is None else params
     if not isinstance(params, dict):
@@ -342,7 +379,7 @@ def _dispatch(action: str, params: dict[str, Any] | None, allow_read: bool, allo
                 raise ValueError("Discarding model changes requires revit_edit with document_id and discard_changes=true.")
             if not isinstance(params.get("document_id"), str) or not params["document_id"].strip():
                 raise ValueError("A discard requires the document_id returned by list_documents.")
-            return call(name, params, timeout=READ_TIMEOUT)
+            return _note_ignored(name, params, call(name, params, timeout=READ_TIMEOUT, report_unread=True))
 
     if name in LOCAL_EDIT:
         if not allow_edit:
@@ -350,6 +387,7 @@ def _dispatch(action: str, params: dict[str, Any] | None, allow_read: bool, allo
         unknown = params.keys() - {key.rstrip("?") for key in catalog.LOCAL_ACTIONS[name][1]}
         if unknown:
             raise ValueError("Unknown workbook edit parameters: " + ", ".join(sorted(unknown)))
+        _check_ids(params)
         return LOCAL_EDIT[name](params)
 
     if name in catalog.WORKSHARE_ACTIONS:
@@ -358,9 +396,7 @@ def _dispatch(action: str, params: dict[str, Any] | None, allow_read: bool, allo
         unknown = params.keys() - {key.rstrip("?") for key in catalog.WORKSHARE_ACTIONS[name][1]}
         if unknown:
             raise ValueError(f"Unknown {name} parameters: " + ", ".join(sorted(unknown)))
-        for key in ("document_id", "operation_id"):
-            if key in params and (not isinstance(params[key], str) or not params[key]):
-                raise ValueError(f"{key} must be a non-empty text when given.")
+        _check_ids(params)
         return _note_ignored(name, params, call(name, params, timeout=EDIT_TIMEOUT, report_unread=True))
 
     if name == "edit":
@@ -380,9 +416,7 @@ def _dispatch(action: str, params: dict[str, Any] | None, allow_read: bool, allo
             raise ValueError("An edit batch supports at most 500 operations.")
         if any("dry_run" in op or "dryRun" in op for op in ops):
             raise ValueError("dry_run belongs on the edit batch, outside operations.")
-        for key in ("document_id", "operation_id"):
-            if key in params and (not isinstance(params[key], str) or not params[key]):
-                raise ValueError(f"{key} must be a non-empty text when given.")
+        _check_ids(params)
         unknown = sorted({str(o.get("op")) for o in ops} - set(catalog.EDIT_OPS))
         if unknown:
             raise ValueError(f"Unknown edit operation(s): {', '.join(unknown)}. Available: {', '.join(catalog.EDIT_OPS)}")
@@ -391,6 +425,8 @@ def _dispatch(action: str, params: dict[str, Any] | None, allow_read: bool, allo
                 allowed = {key.rstrip("?") for key in catalog.EDIT_OPS["purge"][1]} | {"op"}
                 if op.keys() - allowed or any(value is None for value in op.values()):
                     raise ValueError("Purge requires recognized, non-null options. Check categories, keep_ids and keep_names.")
+        if not _lenient_params():
+            _check_operation_keys(ops)
         return _note_ignored("edit", params, call("edit", params, timeout=EDIT_TIMEOUT, report_unread=True))
 
     if not allow_read:
@@ -447,17 +483,51 @@ async def _run(action: str, params: dict[str, Any] | None, allow_read: bool, all
         request_lifetime.cancelled.reset(token)
     if failure is not None:
         raise failure
-    if action.strip() in {"edit", *LOCAL_EDIT, *catalog.WORKSHARE_ACTIONS} and isinstance(result, dict):
+    writes = action.strip() in {"edit", *LOCAL_EDIT, *catalog.WORKSHARE_ACTIONS}
+    if writes and isinstance(result, dict):
         outcome = result.get("result", result)
         if (_failed(outcome) or result.get("conflicts")
                 or any(_failed(batch) for batch in (result.get("batches") if isinstance(result.get("batches"), list) else []))):
-            text = json.dumps(result, ensure_ascii=False)
+            text = json.dumps(result, ensure_ascii=False, default=str)
             if isinstance(outcome, dict) and outcome.get("applied") is True:
                 # Committed, then a save / export after the commit failed: resending would apply the edit twice.
                 text = ("The model changes WERE COMMITTED; only a step after the commit failed (see postCommit). "
                         "Do not send this edit again. " + text)
             raise ValueError(text)
-    return result
+    return _render(result, writes or action.strip() == "model_close")
+
+
+# Results go back as compact JSON text (the SDK's own rendering indents it, nearly doubling the size). A read larger
+# than this is refused with an outline of what it holds, so one call cannot flood the conversation; 0 turns it off.
+# The result of a write is never withheld: it is the only record of what was changed.
+def _max_result_chars() -> int:
+    try:
+        return max(0, int(os.environ.get("REVIT_MCP_MAX_RESULT_CHARS", "300000")))
+    except ValueError:
+        return 300000
+
+
+def _outline(value: Any, depth: int = 0) -> Any:
+    if isinstance(value, dict):
+        return {k: _outline(v, depth + 1) for k, v in list(value.items())[:40]} if depth < 2 else f"object ({len(value)} keys)"
+    if isinstance(value, list):
+        return f"list of {len(value)}"
+    if isinstance(value, str) and len(value) > 80:
+        return f"text ({len(value)} characters)"
+    return value
+
+
+def _render(result: Any, write: bool) -> Any:
+    if isinstance(result, str):
+        return result
+    text = json.dumps(result, ensure_ascii=False, separators=(",", ":"), default=str)
+    limit = _max_result_chars()
+    if not write and limit and len(text) > limit:
+        raise ValueError(
+            f"The result is {len(text):,} characters, over the {limit:,} limit for one read. Nothing is lost in Revit; "
+            "narrow the request (limit, after_id, level, view, category, params) or read it in pages. "
+            "What the result holds: " + json.dumps(_outline(result), ensure_ascii=False, separators=(",", ":"), default=str))
+    return text
 
 
 def _failed(outcome: Any) -> bool:
@@ -472,7 +542,8 @@ if os.environ.get("REVIT_MCP_SPLIT", "").strip().lower() in ("1", "true", "yes")
         return await _run(action, params, allow_read=True, allow_edit=False, ctx=ctx)
 
     @mcp.tool(name="revit_edit", description=catalog.tool_description("edit"),
-              annotations=ToolAnnotations(title="Revit (edit)", readOnlyHint=False, destructiveHint=True, openWorldHint=False))
+              annotations=ToolAnnotations(title="Revit (edit)", readOnlyHint=False, destructiveHint=True,
+                                          idempotentHint=False, openWorldHint=False))
     async def revit_edit(operations: list[dict[str, Any]] | None = None, dry_run: bool = False, units: str = "mm",
                          excel_action: str | None = None, path: str | None = None, document_id: str | None = None,
                          operation_id: str | None = None, worksharing_action: str | None = None,
@@ -520,6 +591,14 @@ if __name__ == "__main__":
         sys.exit(client_config.run(sys.argv[2] if sys.argv[1] == "--configure-clients" else None))
     try:
         mcp.run()  # stdio transport: nothing in this process may write to stdout
+        # End of input. An edit still running in a worker thread waits for Revit's answer on purpose (its outcome is
+        # recorded), up to the call's timeout; a read notices within a second. Give them 3 s, then leave.
+        import threading
+        deadline = time.monotonic() + 3.0
+        for worker in [t for t in threading.enumerate() if t is not threading.main_thread() and not t.daemon]:
+            worker.join(max(0.0, deadline - time.monotonic()))
+        if any(t.is_alive() for t in threading.enumerate() if t is not threading.main_thread() and not t.daemon):
+            os._exit(0)
     finally:
         # The stdio transport closes the standard streams at end of input. The frozen exe's launcher flushes them once
         # more after Python returns, which printed "ValueError: I/O operation on closed file" to stderr. Point any

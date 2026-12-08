@@ -54,9 +54,14 @@ def check_allowed(path: Path) -> None:
 
 def xlsx_path(params: dict[str, Any], must_exist: bool) -> Path:
     """params['path'] as a full .xlsx path; an existing file is refused unless overwrite is true (when writing)."""
-    path = Path(str(params.get("path") or ""))
+    raw = str(params.get("path") or "")
+    path = Path(raw)
     if not path.is_absolute() or path.suffix.lower() != ".xlsx":
         raise ValueError("'path' must be a full path ending in .xlsx, e.g. C:\\Projects\\KTR15\\QS.xlsx")
+    if ":" in raw[len(path.drive):]:
+        # C:\Folder\name:stream.xlsx names an NTFS alternate data stream of 'name': it ends in .xlsx and sits in an
+        # allowed folder, but Explorer shows no such file. Only the drive letter may carry a colon.
+        raise ValueError("'path' must not contain ':' after the drive letter.")
     check_allowed(path)
     if must_exist and not path.exists():
         raise ValueError(f"'{path}' does not exist.")
@@ -71,6 +76,19 @@ def flag(params: dict[str, Any], name: str, default: bool = False) -> bool:
     value = params.get(name, default)
     if not isinstance(value, bool):
         raise ValueError(f"{name} must be true or false.")
+    return value
+
+
+def whole_number(params: dict[str, Any], name: str, default: int) -> int:
+    """params[name] as a whole number of at least 1; the default when it is absent or null. 2000.0 counts as 2000;
+    true / false, text, fractions and 0 are refused instead of being turned into some other number."""
+    value = params.get(name)
+    if value is None:
+        return default
+    if isinstance(value, float) and value.is_integer():
+        value = int(value)
+    if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+        raise ValueError(f"{name} must be a whole number of at least 1.")
     return value
 
 

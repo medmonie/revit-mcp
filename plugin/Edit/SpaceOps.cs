@@ -123,8 +123,13 @@ internal static class SpaceOps
         var levels = Find.Levels(doc).ToList();
         var rooms = new FilteredElementCollector(ldoc).OfCategory(BuiltInCategory.OST_Rooms).WhereElementIsNotElementType()
             .Cast<SpatialElement>().Where(r => r.Location is LocationPoint && r.Area > 1e-9).ToList();
-        if (rooms.Count == 0) throw new ArgumentException($"The linked model {ldoc.Title} has no placed, enclosed rooms.");
         int max = Int(p, "max", 2000, 1, 5000);
+        if (rooms.Count == 0)
+        {
+            if (!Flag(p, "regions_if_no_rooms", true))
+                throw new ArgumentException($"The linked model {ldoc.Title} has no placed, enclosed rooms.");
+            return RegionSpaces(c, ldoc, t, levels, only, tol, phase, max);
+        }
         var targetPhase = phase ?? doc.Phases.Cast<Phase>().Last();
         var existing = new FilteredElementCollector(doc).OfCategory(BuiltInCategory.OST_MEPSpaces).WhereElementIsNotElementType().OfType<Space>()
             .Where(s => s.get_Parameter(BuiltInParameter.ROOM_PHASE)?.AsElementId() == targetPhase.Id).ToList();
@@ -163,6 +168,42 @@ internal static class SpaceOps
         if (open > 0) c.Warn($"{open} of the new spaces are not enclosed (the link's walls do not bound them at that point).");
         if (truncated) c.Warn($"Stopped at max = {max} new spaces; run again to continue (rooms that have a space are skipped).");
         return new { link = ldoc.Title, rooms = rooms.Count, created = rows.Count, truncated, notEnclosed = open, skipped = skipped.Take(200).ToList(), skippedCount = skipped.Count, items = rows };
+    }
+
+    /// <summary>The linked model has no rooms: a space in every region its room-bounding walls (and this model's) enclose, on the
+    /// host levels that match the link's levels, skipping regions that already hold a space. Spaces get Revit's default names.</summary>
+    private static object RegionSpaces(EditContext c, Document ldoc, Transform t, List<Level> levels, HashSet<string> only, double tol, Phase phase, int max)
+    {
+        var doc = c.Doc;
+        var linkZ = new FilteredElementCollector(ldoc).OfClass(typeof(Level)).Cast<Level>()
+            .Select(l => t.OfPoint(new XYZ(0, 0, l.ProjectElevation)).Z).ToList();
+        var targets = levels.Where(l => only != null ? only.Contains(l.Name) : linkZ.Any(z => Math.Abs(l.ProjectElevation - z) <= tol)).ToList();
+        if (targets.Count == 0) throw new ArgumentException("No host level matches a level of the linked model (give 'levels').");
+        var made = new List<SpatialElement>(); var perLevel = new List<object>();
+        bool truncated = false;
+        foreach (var level in targets.OrderBy(l => l.ProjectElevation))
+        {
+            int before = made.Count, already = 0;
+            var topology = phase == null ? doc.get_PlanTopology(level) : doc.get_PlanTopology(level, phase);
+            foreach (PlanCircuit circuit in topology.Circuits)
+            {
+                if (made.Count >= max) { truncated = true; break; }
+                if (circuit.Area < 1e-6) continue;
+                var uv = circuit.GetPointInside();
+                var probe = new XYZ(uv.U, uv.V, level.ProjectElevation + U.Mm(300));
+                if ((phase == null ? doc.GetSpaceAtPoint(probe) : doc.GetSpaceAtPoint(probe, phase)) != null) { already++; continue; }
+                made.Add(phase == null ? doc.Create.NewSpace(level, uv) : doc.Create.NewSpace(level, phase, uv));
+            }
+            perLevel.Add(new { level = level.Name, created = made.Count - before, alreadyHadSpace = already });
+            if (truncated) break;
+        }
+        doc.Regenerate();
+        var rows = made.Select(Row).ToList();
+        int open = rows.Count(r => (string)r["status"] != "ok");
+        c.Warn($"The linked model {ldoc.Title} has no placed rooms: spaces were made in the enclosed regions instead (Revit's default names and numbers).");
+        if (open > 0) c.Warn($"{open} of the new spaces are not enclosed.");
+        if (truncated) c.Warn($"Stopped at max = {max} new spaces; run again to continue (regions that hold a space are skipped).");
+        return new { link = ldoc.Title, rooms = 0, mode = "regions", created = rows.Count, truncated, notEnclosed = open, byLevel = perLevel, items = rows.Take(500).ToList() };
     }
 
     private static Space NeedSpace(EditContext c, ElementId id) =>

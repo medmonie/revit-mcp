@@ -148,8 +148,17 @@ internal static class LinkOps
             var pt = Choice(p, "path_type", null, "relative", "absolute") == "relative" ? PathType.Relative : PathType.Absolute;
             if (t.RevitType.PathType != pt) { t.RevitType.PathType = pt; changed["pathType"] = pt.ToString(); }
         }
-        if (!Has(p, "pinned") && !Has(p, "attachment") && !Has(p, "path_type"))
-            throw new ArgumentException("Give at least one of pinned, attachment, path_type.");
+        if (Has(p, "room_bounding"))
+        {
+            if (t.Revit == null) throw new ArgumentException("room_bounding applies to Revit links only.");
+            bool rb = Bool(p, "room_bounding").Value;
+            var prm = c.Editable(t.RevitType).get_Parameter(BuiltInParameter.WALL_ATTR_ROOM_BOUNDING)
+                      ?? throw new InvalidOperationException($"Link type '{t.Name}' has no Room Bounding parameter.");
+            if (prm.IsReadOnly) throw new InvalidOperationException($"Room Bounding of link type '{t.Name}' is read-only here.");
+            if ((prm.AsInteger() == 1) != rb) { prm.Set(rb ? 1 : 0); c.Doc.Regenerate(); changed["roomBounding"] = rb; }
+        }
+        if (!Has(p, "pinned") && !Has(p, "attachment") && !Has(p, "path_type") && !Has(p, "room_bounding"))
+            throw new ArgumentException("Give at least one of pinned, attachment, path_type, room_bounding.");
         var result = Info(t);
         result["changed"] = changed;
         if (changed.Count == 0) result["note"] = "Already as asked; nothing changed.";

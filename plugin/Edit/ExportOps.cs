@@ -145,6 +145,17 @@ internal static class ExportOps
         return new { folder, files = files.Select(f => f.file + ".pdf").ToList(), combine, status = Queued };
     }
 
+    // A 3D view's camera and section box are model-category elements with a box but no exported geometry.
+    private static bool IsNonGeometry(Category cat)
+    {
+#if REVIT2024
+        var id = cat.Id.IntegerValue;
+#else
+        var id = cat.Id.Value;
+#endif
+        return id == (int)BuiltInCategory.OST_Cameras || id == (int)BuiltInCategory.OST_SectionBox;
+    }
+
     private static object ExportNwc(EditContext c, Obj p)
     {
         if (!OptionalFunctionalityUtils.IsNavisworksExporterAvailable())
@@ -161,8 +172,17 @@ internal static class ExportOps
             options.ViewId = v.Id;
             viewName = v.Name;
         }
+        // How many model elements the exporter will see: a 3D view of a structural template hides non-structural walls, a
+        // section box or filters can hide everything, and Revit then writes an empty .nwc without complaint.
+        var seen = (options.ExportScope == NavisworksExportScope.View ? new FilteredElementCollector(c.Doc, options.ViewId) : new FilteredElementCollector(c.Doc))
+            .WhereElementIsNotElementType().Where(e => e.Category != null && e.Category.CategoryType == CategoryType.Model
+                                                       && !(e is View) && !IsNonGeometry(e.Category) && e.get_BoundingBox(null) != null).Count();
+        if (seen == 0)
+            throw new ArgumentException(options.ExportScope == NavisworksExportScope.View
+                ? $"View '{viewName}' shows no model elements (discipline, filters, section box or hidden categories): the .nwc would be empty. Choose a view that shows the model, or leave 'view' out."
+                : "The model has no model elements to export: the .nwc would be empty.");
         c.DeferOutput(folder, p, stage => c.Doc.Export(stage, name, options));
-        return new { file = IOPath.Combine(folder, name + ".nwc"), scope = options.ExportScope.ToString(), view = viewName, status = Queued };
+        return new { file = IOPath.Combine(folder, name + ".nwc"), scope = options.ExportScope.ToString(), view = viewName, modelElements = seen, status = Queued };
     }
 
     private static object ExportImage(EditContext c, Obj p)

@@ -67,8 +67,11 @@ internal static class BridgeServer
         catch { /* listing sessions is a convenience */ }
         // A second Revit must not take over from one that is already open: Claude would silently switch models.
         // A lock held too long by another Revit must not stop this one's bridge: MCP Status can still make it the default.
+        // Nor may any other failure here (bridge.json locked or not writable, the lock refused): the accept loop below
+        // would never start, leaving a port that accepts connections and answers none. The session file is published.
         try { UpdateDefault(() => { if (!BridgeFileOwnerRunning()) Publish(BridgeFile); }); }
         catch (TimeoutException) { }
+        catch (Exception ex) { try { Audit.Write("bridge_default_error", new { error = ErrorText(ex) }); } catch { /* logging only */ } }
 
         new Thread(AcceptLoop) { IsBackground = true, Name = "RevitMcpBridge accept" }.Start();
     }
@@ -321,10 +324,23 @@ internal static class BridgeServer
                 }
                 catch (InvalidDataException)
                 {
-                    // Tell the caller why instead of dropping the connection; the rest of the line is not read.
+                    // Tell the caller why instead of dropping the connection. The rest of the line is then read and
+                    // thrown away for a moment (as for the busy reply in AcceptLoop): closing a socket that still
+                    // holds unread data resets it, and the reset can reach the caller before the reply does.
+                    stream.WriteTimeout = 2000;
+                    stream.ReadTimeout = 1000;
                     byte[] reply = utf8.GetBytes(Error(null, $"request too large (limit {MaxRequestChars / (1024 * 1024)} MB per request); split the batch") + "\n");
                     stream.Write(reply, 0, reply.Length);
                     stream.Flush();
+                    try
+                    {
+                        client.Client.Shutdown(SocketShutdown.Send);
+                        var sink = new byte[8192];
+                        var drain = Stopwatch.StartNew();
+                        int total = 0, n;
+                        while (drain.ElapsedMilliseconds < 1000 && total < MaxRequestChars && (n = stream.Read(sink, 0, sink.Length)) > 0) total += n;
+                    }
+                    catch { /* the caller already closed */ }
                 }
             }
         }
@@ -382,7 +398,7 @@ internal static class BridgeServer
         }
         catch (Exception ex) when (ex is FormatException || ex is ArgumentException)
         {
-            return Error(reqId, "invalid JSON request");
+            return Error(reqId, "invalid JSON request: " + ex.Message);
         }
 
         if (!Registry.TryGet(method, out var action))
@@ -407,8 +423,11 @@ internal static class BridgeServer
             try { return Json.Write(reply); }
             catch (Exception ex) when (edit)
             {
-                return Json.Write(new { id = reqId, ok = true, result = new { state = "outcome_unknown",
-                    error = "Revit processed the request but could not serialize its result. " + ErrorText(ex) } });
+                // The receipt would keep the result that cannot be written: every later get_operation_status for
+                // this id would fail the same way. Replace it with what the caller is told now.
+                string message = "Revit processed the request but could not serialize its result. " + ErrorText(ex);
+                EditReceipts.MarkOutcomeUnknown(Str(args, "operation_id"), message);
+                return Json.Write(new { id = reqId, ok = true, result = new { state = "outcome_unknown", error = message } });
             }
         }
         catch (Exception ex)

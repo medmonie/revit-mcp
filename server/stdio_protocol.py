@@ -1,4 +1,5 @@
 """Ingress checks around the pinned MCP SDK's stdio session."""
+import sys
 from typing import get_args
 
 from anyio.abc import ObjectReceiveStream
@@ -20,7 +21,11 @@ class RequestStream(ObjectReceiveStream):
         while True:
             item = await self.incoming.receive()
             if isinstance(item, Exception):
-                return item
+                # A line that is not JSON-RPC. The SDK would answer it with a notifications/message log notification,
+                # and this server does not declare the logging capability: note it on stderr and read on.
+                print(f"revit-mcp: ignored an unreadable input line ({type(item).__name__}: {str(item)[:200]})",
+                      file=sys.stderr, flush=True)
+                continue
             msg = item.message.root
             if isinstance(msg, types.JSONRPCNotification) and msg.method == "notifications/initialized":
                 if not self.initializing or self.ready:

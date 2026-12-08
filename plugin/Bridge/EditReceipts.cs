@@ -10,7 +10,7 @@ internal static class EditReceipts
 {
     private sealed class Receipt
     {
-        public string Id, Digest, State, Error;   // State: queued, running, completed, not_applied, failed, result_expired
+        public string Id, Digest, State, Error;   // State: queued, running, completed, not_applied, failed, outcome_unknown, result_expired
         public object Result;
         public bool Retained;                     // in the Completed queue
     }
@@ -40,6 +40,20 @@ internal static class EditReceipts
         string id = OperationId(p);
         lock (Sync)
             return ById.TryGetValue(id, out var receipt) ? Snapshot(receipt) : new Obj { ["operationId"] = id, ["state"] = "unknown" };
+    }
+
+    /// <summary>The edit ran but its result could not be written as JSON: keep the receipt readable (state and error,
+    /// no result) and the id reserved, so a replay does not run the edit again.</summary>
+    public static void MarkOutcomeUnknown(string id, string error)
+    {
+        if (string.IsNullOrEmpty(id)) return;
+        lock (Sync)
+        {
+            if (!ById.TryGetValue(id, out var receipt)) return;
+            receipt.State = "outcome_unknown";
+            receipt.Result = null;
+            receipt.Error = error;
+        }
     }
 
     /// <summary>

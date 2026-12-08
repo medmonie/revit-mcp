@@ -12,14 +12,14 @@ from openpyxl import Workbook
 from openpyxl.styles import Font
 
 from qs_report import INT, NUM, WARN_FILL, _table
-from xlsx_util import flag, literal_cell, save_workbook, xlsx_path
+from xlsx_util import flag, literal_cell, save_workbook, whole_number, xlsx_path
 
 
 def build(call: Callable[..., Any], params: dict[str, Any]) -> dict[str, Any]:
     path = xlsx_path(params, must_exist=False)
     scope = {k: params[k] for k in ("level",) if params.get(k)}
     info = call("get_project_info")
-    rf = call("room_finishes", {**scope, "limit": int(params.get("limit") or 2000)}, timeout=600)
+    rf = call("room_finishes", {**scope, "limit": whole_number(params, "limit", 2000)}, timeout=600)
     qa = call("arch_qa", {**scope, "limit": 200}, timeout=300) if flag(params, "qa", True) else None
     rooms = rf.get("rooms") or []
 
@@ -60,9 +60,12 @@ def build(call: Callable[..., Any], params: dict[str, Any]) -> dict[str, Any]:
         r = r0 + 2
         for name in names:
             literal_cell(ws, r, 1, name or "(none given)")
-            crit = f'"{name}"' if name else '""'
-            ws.cell(row=r, column=2, value=f"=SUMIF(Finishes!{fcol}2:{fcol}{n},{crit},Finishes!{acol}2:{acol}{n})").number_format = NUM
-            ws.cell(row=r, column=3, value=f"=COUNTIF(Finishes!{fcol}2:{fcol}{n},{crit})").number_format = INT
+            # The name is matched through its cell, never written into the formula: a finish such as 5/8" GWB broke
+            # the formula, and SUMIF read * ? and a leading > < = in a name as a pattern or a comparison. EXACT also
+            # keeps 'Paint' and 'PAINT' apart, as the rows are (SUMIF added both to each).
+            match = f"EXACT(Finishes!{fcol}2:{fcol}{n},A{r})" if name else f'(Finishes!{fcol}2:{fcol}{n}="")'
+            ws.cell(row=r, column=2, value=f"=SUMPRODUCT(--{match},Finishes!{acol}2:{acol}{n})").number_format = NUM
+            ws.cell(row=r, column=3, value=f"=SUMPRODUCT(--{match})").number_format = INT
             r += 1
         r0 = r + 1
     ws.column_dimensions["A"].width = 40
@@ -98,7 +101,7 @@ def build(call: Callable[..., Any], params: dict[str, Any]) -> dict[str, Any]:
         warnings.append("More rooms than the limit: the workbook covers the first ones only.")
 
     ws = wb.create_sheet("Notes")
-    _table(ws, ["Sheet", "Note"], [["Finishes", rf.get("note")], ["QA", (qa or {}).get("note")]])
+    _table(ws, ["Sheet", "Note"], [row for row in (["Finishes", rf.get("note")], ["QA", (qa or {}).get("note")]) if row[1]])
     ws.column_dimensions["B"].width = 140
 
     # ---------------- summary
@@ -118,14 +121,15 @@ def build(call: Callable[..., Any], params: dict[str, Any]) -> dict[str, Any]:
                                 ("Floor m2", f"=SUM(Finishes!E2:E{n})", NUM), ("Ceiling m2", f"=SUM(Finishes!G2:G{n})", NUM),
                                 ("Wall net m2", f"=SUM(Finishes!K2:K{n})", NUM)):
         s.cell(row=r, column=1, value=label).font = Font(bold=True)
-        s.cell(row=r, column=2, value=formula).number_format = fmt
+        # no rooms: the range would be A2:A1, which Excel reads as A1:A2 and counts the header as a room
+        s.cell(row=r, column=2, value=formula if rooms else 0).number_format = fmt
         r += 1
     if warnings:
         r += 1
         s.cell(row=r, column=1, value="Attention").font = Font(bold=True, size=12)
         for w in warnings:
             r += 1
-            s.cell(row=r, column=1, value=w).fill = WARN_FILL
+            literal_cell(s, r, 1, w).fill = WARN_FILL
     s.column_dimensions["A"].width = 40
     s.column_dimensions["B"].width = 60
 

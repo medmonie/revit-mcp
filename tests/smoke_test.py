@@ -13,11 +13,14 @@ import asyncio
 import json
 import os
 import re
+import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import uuid
+from contextlib import contextmanager
 from pathlib import Path
 
 from mcp import ClientSession, StdioServerParameters
@@ -26,8 +29,24 @@ from mcp.client.stdio import stdio_client
 ROOT = Path(__file__).resolve().parent.parent
 SERVER = ROOT / "server" / "server.py"
 sys.path.insert(0, str(ROOT / "server"))
+import bridge_client  # noqa: E402
 import catalog  # noqa: E402
 from fake_bridge import DOCUMENT_ID
+
+
+@contextmanager
+def own_bridge_folder(folder):
+    """The workbook modules read allowed_roots.txt next to bridge.json. Point them at the test's own folder, so a
+    list on this PC (%LOCALAPPDATA%\\RevitMcpBridge) cannot refuse the test's temporary files."""
+    before = os.environ.get("REVIT_BRIDGE_FILE")
+    os.environ["REVIT_BRIDGE_FILE"] = str(Path(folder) / "bridge.json")
+    try:
+        yield
+    finally:
+        if before is None:
+            os.environ.pop("REVIT_BRIDGE_FILE", None)
+        else:
+            os.environ["REVIT_BRIDGE_FILE"] = before
 
 
 def parse(result):
@@ -71,6 +90,8 @@ async def single_tool(bridge_file: Path) -> None:
             desc = tools[0].description
             for name in list(catalog.READ_ACTIONS) + list(catalog.EDIT_OPS) + list(catalog.LOCAL_ACTIONS):
                 assert name in desc, f"{name} missing from the tool description"
+            # compact by default: names and parameter names, no summaries (REVIT_MCP_DESCRIPTION=full adds them)
+            assert len(desc) < 35000 and catalog.READ_ACTIONS["takeoff"][0] not in desc and "topic=<name>" in desc, len(desc)
             print(f"one tool 'revit', description {len(desc)} chars, "
                   f"{len(catalog.READ_ACTIONS)} read actions, {len(catalog.EDIT_OPS)} edit operations")
 
@@ -87,6 +108,12 @@ async def single_tool(bridge_file: Path) -> None:
 
             h = await run(session, "help")
             assert h["plugin"]["missingInPlugin"] == [] and h["plugin"]["undocumentedInCatalogue"] == [], h["plugin"]
+            # without a topic: names and summaries by group; parameters come with a topic, or all of it with 'all'
+            assert h["readActions"]["Quantities"]["takeoff"] == catalog.READ_ACTIONS["takeoff"][0], h["readActions"]["Quantities"]
+            assert sum(len(g) for g in h["editOperations"].values()) == len(catalog.EDIT_OPS) and "topic" in h["how"], h["how"]
+            everything = await run(session, "help", {"topic": "all"})
+            assert "top_level?" in everything["editOperations"]["column_create"]["params"] and "plugin" in everything
+            assert len(json.dumps(h)) * 2 < len(json.dumps(everything)), (len(json.dumps(h)), len(json.dumps(everything)))
             one = await run(session, "help", {"topic": "column_create"})
             assert "top_level?" in one["column_create"]["params"], one
             print("help ok")
@@ -116,13 +143,20 @@ async def single_tool(bridge_file: Path) -> None:
             mine = [o for o in recent if o["operationId"] == batch["operation_id"]]
             assert [o["state"] for o in mine] == ["rejected", "answered", "answered"], mine   # newest first: reuse refused, replay, edit
             assert mine[-1]["applied"] is True and mine[-1]["replyDelivered"] is True and "revit" not in mine[0], mine
-            # a misspelled option is reported, a documented one is not (the fake bridge lists every key as unread)
+            # a misspelled read option is reported, a documented one is not (the fake bridge lists every key as unread)
             levels = await run(session, "list_levels", {"units": "m", "limt": 5})
             assert levels["ignoredParams"]["params"] == ["limt"], levels
             assert "ignoredParams" not in await run(session, "list_levels", {"units": "m"})
-            typo = await run(session, "edit", {"dry_run": True, "operations": [
-                {"op": "level_create", "name": "T1", "elevation": 1000}, {"op": "level_create", "name": "T2", "elevation": 2000, "if_exist": "skip"}]})
-            assert typo["ignoredParams"]["operations"] == [{"operation": 2, "op": "level_create", "params": ["if_exist"]}], typo
+            # a misspelled option of an edit operation is refused before anything reaches Revit, dry run or not
+            typo_ops = [{"op": "level_create", "name": "T1", "elevation": 1000},
+                        {"op": "level_create", "name": "T2", "elevation": 2000, "if_exist": "skip"}]
+            sent = bridge_client.call("last_ops", connection=bridge_file)
+            for dry in (True, False):
+                text = await expect_error(session, "edit", {"dry_run": dry, "operations": typo_ops}, "Operation 2 (level_create)")
+                assert "did you mean 'if_exists'" in text and "Nothing was sent" in text and "elevation, name?" in text, text
+            assert bridge_client.call("last_ops", connection=bridge_file) == sent, "an edit with an unknown parameter reached the bridge"
+            await run(session, "edit", {"dry_run": True, "operations": [
+                {"op": "level_create", "name": "T2", "elevation": 2000, "if_exists": "skip"}]})   # spelled right: accepted
             grouped = await run(session, "help", {"topic": "Quantities"})
             assert "takeoff" in grouped["Quantities"]["entries"], grouped
             several = await run(session, "help", {"topic": ["takeoff", "column_create"]})
@@ -174,7 +208,7 @@ async def single_tool(bridge_file: Path) -> None:
                 from openpyxl import load_workbook
                 wb = load_workbook(xlsx)
                 assert wb["Finishes"]["E4"].value == "=SUM(E2:E3)", wb["Finishes"]["E4"].value
-                assert wb["By finish"]["B3"].value == '=SUMIF(Finishes!D2:D3,"Tiles",Finishes!E2:E3)', wb["By finish"]["B3"].value
+                assert wb["By finish"]["B3"].value == "=SUMPRODUCT(--EXACT(Finishes!D2:D3,A3),Finishes!E2:E3)", wb["By finish"]["B3"].value
                 assert wb["Wall faces by type"]["C2"].value == 90.0
                 await expect_error(session, "room_report", {"path": str(xlsx)}, "already exists")
             print("room_report ok: rooms, finishes with measured areas, totals per finish (formulas), wall faces, openings, QA")
@@ -251,8 +285,10 @@ async def split_tools(bridge_file: Path) -> None:
     async with stdio_client(server_params(bridge_file, REVIT_MCP_SPLIT="1")) as (read, write):
         async with ClientSession(read, write) as session:
             await session.initialize()
-            tools = sorted(t.name for t in (await session.list_tools()).tools)
+            listed = (await session.list_tools()).tools
+            tools = sorted(t.name for t in listed)
             assert tools == ["revit_edit", "revit_read"], tools
+            assert all(t.annotations.idempotentHint is False for t in listed), [t.annotations for t in listed]
             close = {"document_id": "fake-session:fake-model", "discard_changes": True}
             bad = await session.call_tool("revit_read", {"action": "model_close", "params": close})
             assert bad.isError and "requires revit_edit" in bad.content[0].text
@@ -280,6 +316,21 @@ async def split_tools(bridge_file: Path) -> None:
             ok = parse(await session.call_tool("revit_edit", edit_request({"operations": [{"op": "save"}]})))
             assert ok["applied"] is True, ok
             print("split mode ok: revit_read refuses edits, revit_edit applies them")
+
+
+async def lenient_full(bridge_file: Path) -> None:
+    """REVIT_MCP_LENIENT_PARAMS=1: an unknown edit parameter is sent and reported afterwards, as before 0.43.2.
+    REVIT_MCP_DESCRIPTION=full: the description carries every summary and parameter description."""
+    env = {"REVIT_MCP_LENIENT_PARAMS": "1", "REVIT_MCP_DESCRIPTION": "full"}
+    async with stdio_client(server_params(bridge_file, **env)) as (read, write):
+        async with ClientSession(read, write) as session:
+            await session.initialize()
+            desc = (await session.list_tools()).tools[0].description
+            assert catalog.READ_ACTIONS["takeoff"][0] in desc and len(desc) > 60000, len(desc)
+            typo = await run(session, "edit", {"dry_run": True, "operations": [
+                {"op": "level_create", "name": "T1", "elevation": 1000}, {"op": "level_create", "name": "T2", "elevation": 2000, "if_exist": "skip"}]})
+            assert typo["ignoredParams"]["operations"] == [{"operation": 2, "op": "level_create", "params": ["if_exist"]}], typo
+    print("lenient parameters and full description ok")
 
 
 async def old_addin(bridge_file: Path) -> None:
@@ -321,14 +372,26 @@ def client_config_regression() -> None:
         t = Path(tmp)
         roaming, store = t / "Roaming" / "Claude", t / "Local" / "Packages" / "Claude_x" / "LocalCache" / "Roaming" / "Claude"
         v6 = t / "Local" / "Claude-Data" / "claude_abc"
+        gemini, antigravity = t / "cli" / ".gemini", t / "home" / ".gemini" / "config"
         roaming.mkdir(parents=True); store.mkdir(parents=True); v6.mkdir(parents=True); (t / "home" / ".codex").mkdir(parents=True)
+        gemini.mkdir(parents=True); antigravity.mkdir(parents=True)
         (v6 / "claude_desktop_config.json").write_text('{"preferences": {"k": 2}, "mcpServers": {"sap2000": {"command": "s.exe"}, '
                                                        '"revit": {"command": "python.exe", "args": ["server.py"], "env": {"A": "1"}}}}',
                                                        encoding="utf-8")
         (roaming / "claude_desktop_config.json").write_text('{"mcpServers": {"civil3d": {"command": "c.exe"}}, "x": 1}',
                                                             encoding="utf-8-sig")
-        (t / "home" / ".codex" / "config.toml").write_text('[mcp_servers.civil3d]\ncommand = "c"\n', encoding="utf-8")
-        env = {**os.environ, "APPDATA": str(t / "Roaming"), "LOCALAPPDATA": str(t / "Local"), "USERPROFILE": str(t / "home")}
+        # Codex: variables the user added to the revit entry (one with a name TOML must quote) survive the rewrite
+        (t / "home" / ".codex" / "config.toml").write_text(
+            '[mcp_servers.civil3d]\ncommand = "c"\n\n[mcp_servers.revit]\ncommand = "old.exe"\n\n'
+            '[mcp_servers.revit.env]\nREVIT_MCP_DESCRIPTION = "full"\n"my.var" = "x"\n\n[[profiles]]\nname = "p"\n', encoding="utf-8")
+        # Gemini CLI: a settings file with a BOM, another server, an old python entry with the user's own env
+        (gemini / "settings.json").write_text(
+            '{"ui": {"theme": "dark"}, "mcpServers": {"civil3d": {"command": "c.exe"}, '
+            '"revit": {"command": "python.exe", "args": ["server.py"], "timeout": 5000, "env": {"KEEP": "1"}}}}', encoding="utf-8-sig")
+        # Antigravity: the folder exists, the file does not; the other Antigravity folder does not exist
+        env = {k: v for k, v in os.environ.items() if k != "CODEX_HOME"}     # this PC's own settings stay out of it
+        env.update({"APPDATA": str(t / "Roaming"), "LOCALAPPDATA": str(t / "Local"), "USERPROFILE": str(t / "home"),
+                    "GEMINI_CLI_HOME": str(t / "cli")})
         def run(*args):
             return subprocess.run([sys.executable, str(SERVER), *args], env=env, capture_output=True, text=True, timeout=60)
         r = run("--configure-clients", r"C:\x\revit-mcp-server.exe")
@@ -345,24 +408,49 @@ def client_config_regression() -> None:
         codex = tomllib.loads((t / "home" / ".codex" / "config.toml").read_text(encoding="utf-8"))
         entry = codex["mcp_servers"]["revit"]
         assert entry["command"] == r"C:\x\revit-mcp-server.exe" and "civil3d" in codex["mcp_servers"], codex
-        assert entry["tool_timeout_sec"] >= 3000 and entry["startup_timeout_sec"] >= 30 and entry["env"]["REVIT_MCP_SPLIT"] == "1", entry
+        assert entry["tool_timeout_sec"] >= 3000 and entry["startup_timeout_sec"] >= 30, entry
+        assert entry["env"] == {"REVIT_MCP_SPLIT": "1", "REVIT_MCP_DESCRIPTION": "full", "my.var": "x"}, entry
+        assert codex["profiles"] == [{"name": "p"}], codex      # a [[table array]] after the revit tables is kept
+        raw = (gemini / "settings.json").read_bytes()
+        assert not raw.startswith(b"\xef\xbb\xbf"), "Gemini CLI settings must be written without a BOM"
+        cfg = json.loads(raw.decode("utf-8"))
+        assert cfg["ui"] == {"theme": "dark"} and cfg["mcpServers"]["civil3d"] == {"command": "c.exe"}, cfg
+        assert cfg["mcpServers"]["revit"] == {"command": r"C:\x\revit-mcp-server.exe", "timeout": 3600000,
+                                              "env": {"KEEP": "1", "REVIT_MCP_SPLIT": "1"}}, cfg
+        cfg = json.loads((antigravity / "mcp_config.json").read_text(encoding="utf-8"))     # its own key, in seconds
+        assert cfg == {"mcpServers": {"revit": {"command": r"C:\x\revit-mcp-server.exe", "timeoutSeconds": 3600,
+                                                "env": {"REVIT_MCP_SPLIT": "1"}}}}, cfg
+        assert not (t / "home" / ".gemini" / "antigravity").exists() and not (t / "home" / ".gemini" / "settings.json").exists()
         cfg = json.loads((roaming / "claude_desktop_config.json").read_text(encoding="utf-8"))
         assert cfg["mcpServers"]["civil3d"] == {"command": "c.exe"} and cfg["x"] == 1, cfg
         assert "[mcp_servers.revit]" in (t / "home" / ".codex" / "config.toml").read_text()
         again = run("--configure-clients", r"C:\x\revit-mcp-server.exe").stdout
-        assert again.count("already configured") == 4, again  # three Claude files and Codex: nothing rewritten
+        assert again.count("already configured") == 6, again  # three Claude files, Codex, Gemini CLI, Antigravity: nothing rewritten
+        # what the user chose is kept: one tool instead of two, a longer timeout, no limit at all in Antigravity
+        (gemini / "settings.json").write_text(json.dumps({"mcpServers": {"revit": {
+            "command": r"C:\x\revit-mcp-server.exe", "timeout": 7200000, "env": {"REVIT_MCP_SPLIT": "0"}}}}), encoding="utf-8")
+        (antigravity / "mcp_config.json").write_text(json.dumps({"mcpServers": {"revit": {
+            "command": r"C:\x\revit-mcp-server.exe", "timeoutSeconds": -1, "env": {"REVIT_MCP_SPLIT": "1"}}}}), encoding="utf-8")
+        again = run("--configure-clients", r"C:\x\revit-mcp-server.exe").stdout
+        assert again.count("already configured") == 6, again
         r = run("--remove-clients")
         assert r.returncode == 0 and "revit" not in json.loads((roaming / "claude_desktop_config.json").read_text())["mcpServers"]
+        assert json.loads((gemini / "settings.json").read_text()) == {"mcpServers": {}}, (gemini / "settings.json").read_text()
+        assert json.loads((antigravity / "mcp_config.json").read_text()) == {"mcpServers": {}}
+        codex = tomllib.loads((t / "home" / ".codex" / "config.toml").read_text(encoding="utf-8"))
+        assert "revit" not in codex["mcp_servers"] and codex["profiles"] == [{"name": "p"}], codex
+        assert not list(t.rglob("*.tmp")), "a temporary settings file was left behind"
         (roaming / "claude_desktop_config.json").write_text('{"mcpServers": {,}', encoding="utf-8")
         r = run("--configure-clients", r"C:\x.exe")
         assert r.returncode == 1 and "not valid JSON" in r.stdout, r.stdout
         assert (roaming / "claude_desktop_config.json").read_text() == '{"mcpServers": {,}', "a broken file must not be overwritten"
-    print("client configuration ok: merged, kept other servers and entry settings, store app, Claude Desktop 6.x, Codex / ChatGPT with timeouts, removal, broken JSON left alone")
+    print("client configuration ok: merged, kept other servers and entry settings, store app, Claude Desktop 6.x, Codex / ChatGPT, "
+          "Gemini CLI and Antigravity with their timeouts, removal, broken JSON left alone")
 
 
 def bbs_regression() -> None:
     import bbs_report
-    with tempfile.TemporaryDirectory() as tmp:
+    with tempfile.TemporaryDirectory() as tmp, own_bridge_folder(tmp):
         path = Path(tmp) / "schedule.xlsx"
         path.write_bytes(b"original workbook")
         for truncated in (True, False):
@@ -377,8 +465,13 @@ def bbs_regression() -> None:
 
 
 def workbook_regressions() -> None:
-    from openpyxl import Workbook
-    from excel_io import FIXED, _same, params_from_excel
+    import zipfile
+    from openpyxl import Workbook, load_workbook
+    import excel_io
+    import mep_report
+    import room_report
+    import xlsx_util
+    from excel_io import FIXED, MODEL_SHEET, SCHEMA, _same, params_from_excel
 
     assert not _same("001", "1", "String") and not _same("A ", "A", "String")
     assert not _same("FALSE", True, "Boolean") and _same("FALSE", False, "Boolean")
@@ -392,7 +485,7 @@ def workbook_regressions() -> None:
         planned.append(len(params["operations"]))
         return {"applied": len(planned) == 1, "dryRun": False}
 
-    with tempfile.TemporaryDirectory() as tmp:
+    with tempfile.TemporaryDirectory() as tmp, own_bridge_folder(tmp):
         path = Path(tmp).resolve() / "legacy.xlsx"
         wb = Workbook()
         ws = wb.active
@@ -412,7 +505,133 @@ def workbook_regressions() -> None:
             assert "formula" in str(exc)
         else:
             raise AssertionError("formula cell was accepted as an edit")
-    print("typed comparisons and partial Excel apply verified")
+        ws.title = "Sheet1"                       # not a params_to_excel workbook: say so, by sheet name
+        wb.save(path)
+        try:
+            params_from_excel(call, args, {"documentId": DOCUMENT_ID})
+        except ValueError as exc:
+            assert "no 'Parameters' sheet" in str(exc) and "Sheet1" in str(exc), exc
+        else:
+            raise AssertionError("a workbook without a Parameters sheet was accepted")
+
+        # ---- 0.43.3 (from the Gemini review of 0.43.2)
+        t = Path(tmp).resolve()
+        for bad in (str(t / "book:stream.xlsx"), str(t / "book.xlsx") + ":s.xlsx"):      # NTFS alternate data streams
+            try:
+                xlsx_util.xlsx_path({"path": bad}, must_exist=False)
+            except ValueError as exc:
+                assert "':'" in str(exc), exc
+            else:
+                raise AssertionError("a path naming an alternate data stream was accepted")
+        for value, expected in ((None, 7), (25, 25), (25.0, 25)):
+            assert xlsx_util.whole_number({"limit": value}, "limit", 7) == expected
+        assert xlsx_util.whole_number({}, "limit", 7) == 7
+        for value in (True, 0, -3, 2.5, "25"):
+            try:
+                xlsx_util.whole_number({"limit": value}, "limit", 7)
+            except ValueError as exc:
+                assert "whole number" in str(exc)
+            else:
+                raise AssertionError(f"limit {value!r} was accepted")
+
+        # A workbook saved by a tool that writes no <dimension> gives short rows. Clearing the last parameter cell
+        # must still clear the parameter, and an empty last baseline must not raise.
+        detail_c = {"key": "bip:ALL_MODEL_INSTANCE_COMMENTS", "kind": "String", "readOnly": False, "target": "instance"}
+
+        def modern(name, row, baseline):
+            book = Workbook()
+            sheet = book.active
+            sheet.title = "Parameters"
+            sheet.append(FIXED + ["Mark", "Comments"])
+            sheet.append([1, "Columns", "F", "C1", "L1", *row])
+            meta = book.create_sheet(MODEL_SHEET)
+            meta.append([SCHEMA, "mk1"])
+            meta.append(["id", "uniqueId", "Mark", "Mark baseline", "Comments", "Comments baseline"])
+            meta.append(["1", "uid-1", json.dumps(detail), "001", json.dumps(detail_c), *baseline])
+            book.save(t / "full.xlsx")
+            with zipfile.ZipFile(t / "full.xlsx") as zin, zipfile.ZipFile(t / name, "w", zipfile.ZIP_DEFLATED) as zout:
+                for item in zin.infolist():
+                    data = zin.read(item.filename)
+                    if item.filename.startswith("xl/worksheets/"):
+                        data, found = re.subn(rb"<dimension[^>]*/>", b"", data)
+                        assert found == 1, item.filename
+                    zout.writestr(item, data)
+            sent = []
+
+            def modern_call(method, p, **_):
+                if method == "get_elements":
+                    return {"elements": [{"id": 1, "uniqueId": "uid-1", "category": "Columns", "family": "F", "type": "C1", "level": "L1",
+                                          "params": {detail["key"]: "001", detail_c["key"]: "old"},
+                                          "parameterInfo": {detail["key"]: detail, detail_c["key"]: detail_c}}]}
+                sent.append(p)
+                return {"applied": True, "dryRun": False}
+            return params_from_excel(modern_call, {"path": str(t / name)}, {"documentId": DOCUMENT_ID, "modelKey": "mk1"}), sent
+
+        result, sent = modern("cleared.xlsx", ["001"], ["old"])                 # Comments cell emptied by the user
+        assert result["elementsChanged"] == 1 and sent[0]["operations"][0]["values"] == {detail_c["key"]: ""}, (result, sent)
+        result, sent = modern("no_baseline.xlsx", ["001", "new"], [])            # Comments had no value at export
+        assert len(result["conflicts"]) == 1 and not sent, (result, sent)
+
+        # excel_to_model: a top level given as the number 0 is its own wall group; 'nan' is not a coordinate
+        walls = [{"type": "W", "level": "L1", "top_level": 0, "x1": 0, "y1": 0, "x2": 1000, "y2": 0},
+                 {"type": "W", "level": "L1", "height": 3000, "x1": 0, "y1": 0, "x2": 0, "y2": 1000}]
+        book = Workbook()
+        book.remove(book.active)
+        sheet = book.create_sheet("Walls")
+        sheet.append(list(walls[0]) + ["height"])
+        sheet.append([walls[0][k] for k in walls[0]] + [None])
+        sheet.append(["W", "L1", None, 0, 0, 0, 1000, 3000])
+        slabs = book.create_sheet("Slabs")
+        slabs.append(["type", "level", "boundary"])
+        slabs.append(["S", "L1", "0,0; 1000,0; nan,1000"])
+        book.save(t / "model.xlsx")
+        try:
+            excel_io.excel_to_model(lambda *a, **k: {"applied": True, "dryRun": True}, {"path": str(t / "model.xlsx"), "dry_run": True},
+                                    {"documentId": DOCUMENT_ID})
+        except ValueError as exc:
+            assert "nan,1000" in str(exc) and "not two numbers" in str(exc), exc
+        else:
+            raise AssertionError("a slab corner 'nan' was accepted")
+        del book["Slabs"]
+        book.save(t / "model.xlsx")
+        batches = []
+        excel_io.excel_to_model(lambda method, p=None, **k: batches.append(p) or {"applied": True, "dryRun": True},
+                                {"path": str(t / "model.xlsx"), "dry_run": True}, {"documentId": DOCUMENT_ID})
+        groups = [op for batch in batches for op in batch.get("operations", []) if op.get("op") == "wall_create"]
+        assert len(groups) == 2 and sorted(g.get("top_level", "-") for g in groups) == ["-", "0"], groups
+
+        # room_report: a finish is matched through its cell (quotes, * and > in a name; 'Tile' is not 'tile'), and a
+        # model without rooms gives 0, not ranges that run backwards over the header
+        def rooms_call(rooms):
+            def call(method, p=None, **_):
+                return ({"title": "T", "project": {}} if method == "get_project_info"
+                        else {"rooms": rooms} if method == "room_finishes" else {"items": []})
+            return call
+        room = lambda i, floor, ceiling, wall: {"id": i, "number": str(100 + i), "name": "R", "level": "L1", "areaM2": 10.0,  # noqa: E731
+                                                "finishes": {"floor": floor, "ceiling": ceiling, "wall": wall},
+                                                "measured": {"floorM2": 10.0, "ceilingM2": 10.0, "wallNetM2": 20.0}}
+        room_report.build(rooms_call([room(1, '12"x12" Tile', "*", ">50 screed"), room(2, "tile", "", "=1+1")]),
+                          {"path": str(t / "rooms.xlsx")})
+        by_finish = load_workbook(t / "rooms.xlsx")["By finish"]
+        names = [c.value for c in by_finish["A"] if c.value]
+        assert '12"x12" Tile' in names and "=1+1" in names and "(none given)" in names, names
+        for row in by_finish.iter_rows(min_row=1):
+            for cell in row[1:3]:
+                if isinstance(cell.value, str) and cell.value.startswith("="):
+                    assert re.fullmatch(r'=SUMPRODUCT\(--(EXACT\(Finishes![A-Z]2:[A-Z]3,A\d+\)|\(Finishes![A-Z]2:[A-Z]3=""\))(,Finishes![A-Z]2:[A-Z]3)?\)',
+                                        cell.value), cell.value
+            assert row[0].data_type != "f", row[0].value         # a finish named like a formula stays text
+        room_report.build(rooms_call([]), {"path": str(t / "no_rooms.xlsx")})
+        summary = load_workbook(t / "no_rooms.xlsx")["Summary"]
+        totals = {row[0].value: row[1].value for row in summary.iter_rows() if row[0].value in ("Rooms", "Room area m2", "Wall net m2")}
+        assert totals == {"Rooms": 0, "Room area m2": 0, "Wall net m2": 0}, totals
+        try:
+            room_report.build(rooms_call([]), {"path": str(t / "limit.xlsx"), "limit": 0})
+        except ValueError as exc:
+            assert "limit must be a whole number" in str(exc), exc
+        else:
+            raise AssertionError("room_report limit 0 was read as the default")
+    print("typed comparisons, partial Excel apply, stream paths, short rows, wall groups and room formulas verified")
 
 
 def workbook_budget_checks() -> None:
@@ -492,7 +711,165 @@ def static_checks() -> None:
         assert needle in readme, f"README.md does not say '{needle}'"
     docs = subprocess.run([sys.executable, str(ROOT / "tools" / "gen_docs.py"), "--check"], capture_output=True, text=True)
     assert docs.returncode == 0, docs.stderr or docs.stdout
+
+    # the server refuses an edit parameter the catalogue does not list, so every parameter a handler reads must be in it
+    keys = subprocess.run([sys.executable, str(ROOT / "tools" / "op_keys_check.py")], capture_output=True, text=True)
+    assert keys.returncode == 0, keys.stdout or keys.stderr
     print(f"static checks ok: version {version}, catalogue matches the add-in sources, docs/ACTIONS.md is current")
+
+
+async def audit_fixes(bridge_file: Path) -> None:
+    """0.43.1 (audit H2, M3): a write without document_id after the user switched models is refused once; results are
+    compact JSON; a read over REVIT_MCP_MAX_RESULT_CHARS is refused with an outline, a write result never."""
+    async with stdio_client(server_params(bridge_file, REVIT_MCP_MAX_RESULT_CHARS="20000")) as (read, write):
+        async with ClientSession(read, write) as session:
+            await session.initialize()
+            raw = await session.call_tool("revit", {"action": "ping"})
+            assert not raw.isError and "\n" not in raw.content[0].text and '": ' not in raw.content[0].text, raw.content[0].text[:200]
+            await expect_error(session, "get_elements", {"category": "columns", "limit": 500, "fake_pad": 200}, "over the 20,000 limit")
+            small = await run(session, "get_elements", {"category": "columns", "limit": 5, "fake_pad": 10})
+            assert small["count"] == 5, small
+            async def bare_edit():   # as Claude usually sends it: no document_id
+                return parse(await session.call_tool("revit", {"action": "edit", "params": {"operations": [{"op": "save"}], "dry_run": True}}))
+            assert (await bare_edit())["documentId"] == DOCUMENT_ID
+            bridge_client.call("fake_switch", {"document_id": "fake-session:other", "model": "Other.rvt"}, connection=bridge_file)
+            try:
+                text = await expect_error(session, "edit", {"operations": [{"op": "save"}], "dry_run": True}, "changed from")
+                assert "'Fake.rvt' to 'Other.rvt'" in text, text
+                assert (await bare_edit())["documentId"] == "fake-session:other"   # refused once only
+            finally:
+                bridge_client.call("fake_switch", {"document_id": DOCUMENT_ID, "model": "Fake.rvt"}, connection=bridge_file)
+            await run(session, "ping")   # an explicit ping takes the active model as seen
+            assert (await bare_edit())["documentId"] == DOCUMENT_ID
+    print("audit fixes ok: switched model refused once, compact results, oversized read refused with an outline")
+
+
+def bridge_regressions() -> None:
+    """0.43.3 (from the Gemini review of 0.43.2): answers and waits the server used to mishandle, against a scripted
+    stand-in for the add-in: a repeated operation_id that is still running or expired, a read nobody waits for any
+    more, the model title after an edit with document_id, an unread key on a discarding model_close."""
+    import request_lifetime
+    import server
+    from bridge_client import BridgeError
+
+    mode = {"state": None, "delay": 0.0, "unread": None, "document": "session:a:1", "title": "A.rvt"}
+
+    def serve(conn):
+        with conn, conn.makefile("rwb") as stream:
+            try:
+                for line in stream:
+                    request = json.loads(line)
+                    method, params = request["method"], request.get("params") or {}
+                    reply = {"id": request["id"], "ok": True}
+                    if method == "ping":
+                        reply["result"] = {"documentId": mode["document"], "activeModel": mode["title"]}
+                    elif method == "edit" and mode["state"]:        # what EditReceipts.Run returns for a held id
+                        reply["result"] = {"operationId": params["operation_id"], "state": mode["state"], "result": None, "error": None}
+                    else:
+                        time.sleep(mode["delay"])
+                        reply["result"] = {"applied": True, "dryRun": False} if method == "edit" else {"closed": "x"}
+                        if mode["unread"]:
+                            reply["unread"] = mode["unread"]
+                    stream.write((json.dumps(reply) + "\n").encode("utf-8"))
+                    stream.flush()
+            except OSError:
+                pass        # the server stopped waiting and closed the connection
+
+    listener = socket.socket()
+    listener.bind(("127.0.0.1", 0))
+    listener.listen(8)
+
+    def accept():
+        while True:
+            try:
+                conn, _ = listener.accept()
+            except OSError:
+                return
+            threading.Thread(target=serve, args=(conn,), daemon=True).start()
+    threading.Thread(target=accept, daemon=True).start()
+
+    def refused(fn, needle):
+        try:
+            fn()
+        except (BridgeError, ValueError, RuntimeError) as exc:
+            assert needle in str(exc), str(exc)
+            return str(exc)
+        raise AssertionError(f"expected an error containing {needle!r}")
+
+    def abandoned(method, params, timeout):
+        """Run a bridge call whose MCP request ends 0.5 s after it started: (seconds it kept waiting, outcome)."""
+        signal, outcome = threading.Event(), {}
+
+        def work():
+            request_lifetime.cancelled.set(signal)
+            started = time.monotonic()
+            try:
+                outcome["result"] = bridge_client.call(method, params, timeout=timeout)
+            except Exception as exc:  # noqa: BLE001
+                outcome["error"] = str(exc)
+            outcome["seconds"] = time.monotonic() - started
+        worker = threading.Thread(target=work)
+        worker.start()
+        time.sleep(0.5)
+        signal.set()
+        worker.join(15)
+        assert not worker.is_alive(), "the bridge call never returned"
+        return outcome
+
+    edit = {"operations": [{"op": "delete", "ids": [1]}]}
+    with tempfile.TemporaryDirectory() as tmp, own_bridge_folder(tmp):
+        (Path(tmp) / "bridge.json").write_text(json.dumps(
+            {"port": listener.getsockname()[1], "token": "t", "pid": os.getpid(), "protocol": bridge_client.BRIDGE_PROTOCOL}), encoding="utf-8")
+        try:
+            # a repeated operation_id the add-in has not finished, or whose result it no longer keeps, is not a result
+            for state, meaning in (("queued", "already waiting"), ("running", "still running"), ("result_expired", "no longer kept")):
+                mode["state"] = state
+                text = refused(lambda: server._dispatch("edit", {**edit, "document_id": mode["document"], "operation_id": "op-" + state},
+                                                        True, True), meaning)
+                assert "get_operation_status" in text and "Nothing was run again" in text, text
+                newest = bridge_client.recent_operations()[0]
+                assert newest["operationId"] == "op-" + state and newest["state"] == state, newest
+            mode["state"] = None
+            done = server._dispatch("edit", {**edit, "document_id": mode["document"], "operation_id": "op-done"}, True, True)
+            assert done["applied"] is True and bridge_client.recent_operations()[0]["state"] == "answered", done
+
+            # a read nobody waits for any more stops within about a second; an edit is waited for, and its outcome kept
+            mode["delay"] = 4.0
+            read = abandoned("list_levels", {}, 30)
+            assert "request ended" in read.get("error", "") and read["seconds"] < 2.5, read
+            mode["delay"] = 2.0
+            write = abandoned("edit", {**edit, "document_id": mode["document"], "operation_id": "op-late"}, 30)
+            assert write.get("result", {}).get("applied") is True and write["seconds"] >= 1.9, write
+            late = bridge_client.recent_operations()[0]
+            assert late["operationId"] == "op-late" and late["replyDelivered"] is False and late["applied"] is True, late
+            # the deadline of a read still holds, whether shorter or longer than one waiting slice
+            mode["delay"] = 4.0
+            for timeout in (0.4, 1.6):
+                started = time.monotonic()
+                refused(lambda: bridge_client.call("list_levels", {}, timeout=timeout), "did not answer")
+                assert timeout - 0.1 <= time.monotonic() - started < timeout + 1.0, (timeout, time.monotonic() - started)
+            mode["delay"] = 0.0
+
+            # an edit with document_id keeps the title a ping recorded: the 'model changed' refusal names the model
+            assert bridge_client.call("ping")["activeModel"] == "A.rvt"
+            server._dispatch("edit", {**edit, "document_id": mode["document"], "operation_id": "op-title"}, True, True)
+            mode.update(document="session:b:2", title="B.rvt")
+            refused(lambda: server._dispatch("edit", dict(edit), True, True), "changed from 'A.rvt' to 'B.rvt'")
+
+            # model_close with discard_changes reports a key nobody read, like every other action
+            mode["unread"] = {"params": ["discard_changes", "document_id", "force"]}
+            closed = server._dispatch("model_close", {"document_id": mode["document"], "discard_changes": True, "force": True}, False, True)
+            assert closed["ignoredParams"]["params"] == ["force"], closed
+            mode["unread"] = None
+
+            # workbook edits check their ids like edit and the worksharing actions do
+            for name, extra in (("params_from_excel", {"document_id": ""}), ("excel_to_model", {"operation_id": 5})):
+                refused(lambda: server._dispatch(name, {"path": str(Path(tmp) / "x.xlsx"), **extra}, False, True), "must be a non-empty text")
+        finally:
+            listener.close()
+            bridge_client._active_seen.clear()
+    print("bridge answers ok: held operation ids refused with their state, abandoned reads released, deadlines kept, "
+          "model title kept, discard close reports unread keys")
 
 
 def two_revits() -> None:
@@ -583,7 +960,10 @@ if __name__ == "__main__":
     workbook_regressions()
     bbs_regression()
     client_config_regression()
+    bridge_regressions()
+    with_fake(audit_fixes)
     with_fake(single_tool)
+    with_fake(lenient_full)
     with_fake(declined, FAKE_EDIT="decline")
     with_fake(rollback, FAKE_EDIT="rollback")
     with_fake(postcommit, FAKE_EDIT="postcommit")

@@ -18,7 +18,7 @@ from openpyxl import Workbook, load_workbook
 from openpyxl.styles import Font, PatternFill
 
 from bridge_client import EDIT_TIMEOUT, BridgeError
-from xlsx_util import CellBudget, flag, header as _header, literal_cell, save_workbook, xlsx_path as _xlsx_path
+from xlsx_util import CellBudget, flag, header as _header, literal_cell, save_workbook, whole_number, xlsx_path as _xlsx_path
 
 KEY_FILL = PatternFill("solid", fgColor="D9D9D9")
 FIXED = ["id", "category", "family", "type", "level"]   # read-only columns written by params_to_excel
@@ -69,7 +69,7 @@ def params_to_excel(call: Callable[..., Any], params: dict[str, Any], target: di
     if "category" not in query and "ids" not in query:
         raise ValueError("Give 'category' (or 'ids').")
     data = call("get_elements", {**query, "params": names, "location": False, "parameter_details": True,
-                                 "limit": int(params.get("limit", 5000))})
+                                 "limit": whole_number(params, "limit", 5000)})
     wb = Workbook()
     ws = wb.active
     ws.title = "Parameters"
@@ -157,6 +157,9 @@ def _open_input(path, *, data_only: bool):
 def _parameters_sheet(path, target: dict[str, Any], explicit_target: bool):
     """Read keys and literal cells. Legacy sheets need a caller-confirmed model because they have no origin."""
     with _open_input(path, data_only=False) as wb:
+        if "Parameters" not in wb.sheetnames:
+            raise ValueError("This workbook has no 'Parameters' sheet (it has: " + ", ".join(wb.sheetnames[:10])
+                             + "). Give the .xlsx that params_to_excel wrote.")
         ws = wb["Parameters"]
         headers = [cell.value for cell in ws[1]]
         if headers[:len(FIXED)] != FIXED:
@@ -174,8 +177,12 @@ def _parameters_sheet(path, target: dict[str, Any], explicit_target: bool):
                 raise ValueError(f"Duplicate element row for id {eid}.")
             if any(c.data_type == "f" for c in cells):
                 raise ValueError(f"Element {eid} contains a formula. Paste literal values into the Parameters sheet.")
-            rows[eid] = [c.value for c in cells[len(FIXED):len(headers)]]
-            fixed[eid] = [c.value for c in cells[1:len(FIXED)]]
+            # A workbook saved by a tool that writes no sheet dimension gives each row its own length: a row whose last
+            # cells are empty comes back short. Pad it, or zip() below would drop the cleared parameter without a word.
+            values = [c.value for c in cells[:len(headers)]]
+            values += [None] * (len(headers) - len(values))
+            rows[eid] = values[len(FIXED):]
+            fixed[eid] = values[1:len(FIXED)]
         metadata = {}
         modern = MODEL_SHEET in wb.sheetnames
         if modern:
@@ -186,8 +193,12 @@ def _parameters_sheet(path, target: dict[str, Any], explicit_target: bool):
             if [c.value for c in sheet[2]] != expected_headers:
                 raise ValueError("Parameter headers differ from the exported workbook.")
             seen_uids = set()
+            width = 2 + 2 * len(names)
             for index, data in enumerate(sheet.iter_rows(min_row=3, values_only=True), 3):
                 budget.row(MODEL_SHEET, index - 1, len(data))
+                if all(value is None for value in data):
+                    continue                                    # a blank row after the data
+                data = (*data, *[None] * (width - len(data)))   # short row (see Parameters above): an empty baseline
                 eid, uid = _element_id(data[0]), data[1]
                 if eid in metadata or not isinstance(uid, str) or not uid or uid in seen_uids:
                     raise ValueError("Workbook element identity is missing or duplicated.")
@@ -437,7 +448,9 @@ def _model_operations(wb) -> list[dict[str, Any]]:
         height = row.get("height")
         if top in (None, "") and height in (None, ""):
             raise ValueError(f"{w}: give top_level or height.")
-        key = ("wall", str(_need(row, "type", w)), str(_need(row, "level", w)), str(top or ""), str(height or ""))
+        # not 'top or ""': a top level or height given as the number 0 is a value, not a missing cell
+        key = ("wall", str(_need(row, "type", w)), str(_need(row, "level", w)),
+               "" if top in (None, "") else str(top), "" if height in (None, "") else str(height))
         g = groups.setdefault(key, {"op": "wall_create", "type": key[1], "level": key[2], "walls": []})
         if top not in (None, ""):
             g["top_level"] = str(top)
@@ -464,9 +477,12 @@ def _model_operations(wb) -> list[dict[str, Any]]:
                 if len(xy) != 2:
                     raise ValueError(f"{w}: boundary point '{pair.strip()}' must be 'x,y'.")
                 try:
-                    pts.append([float(xy[0]), float(xy[1])])
+                    point = [float(xy[0]), float(xy[1])]
                 except ValueError:
-                    raise ValueError(f"{w}: boundary point '{pair.strip()}' is not two numbers.") from None
+                    point = None
+                if point is None or not all(math.isfinite(v) for v in point):     # float() also reads 'nan' and 'inf'
+                    raise ValueError(f"{w}: boundary point '{pair.strip()}' is not two numbers.")
+                pts.append(point)
         op = {"op": "floor_create", "type": str(_need(row, "type", w)), "level": str(_need(row, "level", w)), "boundary": pts}
         if row.get("offset") not in (None, ""):
             op["offset"] = _num(row, "offset", w)

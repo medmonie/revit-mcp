@@ -15,21 +15,36 @@ Codex: %CODEX_HOME%\\config.toml, else ~/.codex/config.toml; the result is check
 desktop app reads the same file (OpenAI: "The ChatGPT desktop app, Codex CLI, and IDE extension share this
 configuration"), so this one entry serves both. It sets tool_timeout_sec: Codex / ChatGPT stop a tool call after 60 s by
 default, shorter than a long edit or batch read.
+Gemini CLI: %GEMINI_CLI_HOME%\\.gemini\\settings.json, else ~/.gemini/settings.json. The entry sets timeout (ms): Gemini
+CLI stops an MCP request after 10 minutes by default, shorter than a long edit or batch read. Like Codex it gets
+REVIT_MCP_SPLIT = "1" (separate read and edit tools) unless the entry already sets that variable.
+Google Antigravity: ~/.gemini/config/mcp_config.json (current releases) and ~/.gemini/antigravity/mcp_config.json (earlier
+ones), each when its folder exists. Its key is timeoutSeconds: Antigravity stops a tool call after 180 s by default.
 """
 from __future__ import annotations
 
 import json
 import os
+import re
 import time
 import uuid
 from pathlib import Path
 
 NAME = "revit"
+CODEX_STARTUP_TIMEOUT = 30     # s; the one-file exe unpacks itself before it answers (Codex default 10)
+CODEX_TOOL_TIMEOUT = 3600      # s; edits may run 10 min and batch_read up to 3000 s (Codex / ChatGPT default 60)
+# The same hour in each client's own key and unit. A value the user set is kept when it is longer.
+GEMINI_TIMEOUT = ("timeout", CODEX_TOOL_TIMEOUT * 1000)        # ms; Gemini CLI's default is 600,000 (10 min)
+ANTIGRAVITY_TIMEOUT = ("timeoutSeconds", CODEX_TOOL_TIMEOUT)   # s; Antigravity's default is 180 per tool call; negative = no limit
 
 
 def _env(name: str) -> Path | None:
     value = os.environ.get(name)
     return Path(value) if value else None
+
+
+def _home() -> Path:
+    return _env("USERPROFILE") or Path.home()
 
 
 def claude_files() -> list[Path]:
@@ -52,6 +67,29 @@ def claude_files() -> list[Path]:
     return files
 
 
+def gemini_files(configuring: bool) -> list[tuple[str, Path, tuple[str, int]]]:
+    """(label, file, (timeout key, value)) for Gemini CLI and Google Antigravity, where this user has them.
+
+    Removing touches only files that exist. Configuring also creates a missing file when its application is there:
+    Antigravity when its folder exists; Gemini CLI when GEMINI_CLI_HOME is set, or ~/.gemini exists and holds no
+    Antigravity folder (Antigravity keeps its own folders under ~/.gemini, so that folder alone does not mean the CLI
+    is installed).
+    """
+    home = _home()
+    cli_home = _env("GEMINI_CLI_HOME")
+    settings = (cli_home or home) / ".gemini" / "settings.json"
+    antigravity = [home / ".gemini" / "config", home / ".gemini" / "antigravity"]
+    found: list[tuple[str, Path, tuple[str, int]]] = []
+    cli_installed = cli_home is not None or (settings.parent.is_dir() and not any(d.is_dir() for d in antigravity))
+    if settings.exists() or (configuring and cli_installed):
+        found.append(("Gemini CLI", settings, GEMINI_TIMEOUT))
+    for folder in antigravity:
+        config = folder / "mcp_config.json"
+        if config.exists() or (configuring and folder.is_dir()):
+            found.append(("Antigravity", config, ANTIGRAVITY_TIMEOUT))
+    return found
+
+
 def _backup(path: Path) -> None:
     if path.exists():
         # unique: two installs in the same second must not overwrite each other's backup
@@ -59,7 +97,23 @@ def _backup(path: Path) -> None:
         backup.write_bytes(path.read_bytes())
 
 
-def _claude(path: Path, exe: str | None) -> str:
+def _atomic_write(path: Path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_name(f"{path.name}.{uuid.uuid4().hex[:8]}.tmp")
+    try:
+        temporary.write_text(text, encoding="utf-8")
+        os.replace(temporary, path)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+def _json_client(path: Path, exe: str | None, *, timeout: tuple[str, int] | None = None, default_split: bool = False) -> str:
+    """Add, update or remove mcpServers.revit in a JSON settings file (Claude Desktop, Gemini CLI, Antigravity).
+
+    timeout: (key, value) the entry is given; a longer value the user set is kept, and for timeoutSeconds a negative
+    one too (Antigravity reads it as no limit). default_split: the entry's env gets REVIT_MCP_SPLIT = "1" unless it
+    already sets that variable.
+    """
     text = path.read_text(encoding="utf-8-sig") if path.exists() else ""
     try:
         config = json.loads(text) if text.strip() else {}
@@ -81,45 +135,82 @@ def _claude(path: Path, exe: str | None) -> str:
         previous = servers.get(NAME)
         if previous is not None and not isinstance(previous, dict):
             raise RuntimeError('the existing "revit" entry is not an object; fix it or add the entry by hand')
-        # keep what the user added to the entry (env ...); the exe takes no arguments, so old python + server.py args go
+        # Keep what the user added to the entry (env ...); the exe takes no arguments, so old python + server.py args go.
         updated = {**(previous or {}), "command": exe}
         updated.pop("args", None)
+        if timeout is not None:
+            key, value = timeout
+            current = updated.get(key)
+            longer = (isinstance(current, (int, float)) and not isinstance(current, bool)
+                      and (current >= value or (key == "timeoutSeconds" and current < 0)))
+            if not longer:
+                updated[key] = value
+        if default_split:
+            prev_env = updated.get("env")
+            if prev_env is not None and not isinstance(prev_env, dict):
+                raise RuntimeError('the existing "revit.env" entry is not an object; fix it or add the entry by hand')
+            env_map = dict(prev_env or {})
+            env_map.setdefault("REVIT_MCP_SPLIT", "1")
+            updated["env"] = env_map
         if previous == updated:
             return "already configured"
         _backup(path)
         servers[NAME] = updated
     config["mcpServers"] = servers
-    path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = path.with_name(path.name + ".tmp")
-    temporary.write_text(json.dumps(config, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-    os.replace(temporary, path)
+    _atomic_write(path, json.dumps(config, indent=2, ensure_ascii=False) + "\n")
     check = json.loads(path.read_text(encoding="utf-8")).get("mcpServers", {})
     if (exe is None) == (NAME in check) or (exe is not None and check[NAME].get("command") != exe):
         raise RuntimeError("written but not found when read back")
     return "removed" if exe is None else "configured"
 
 
-CODEX_STARTUP_TIMEOUT = 30     # s; the one-file exe unpacks itself before it answers (Codex default 10)
-CODEX_TOOL_TIMEOUT = 3600      # s; edits may run 10 min and batch_read up to 3000 s (Codex / ChatGPT default 60)
+def _claude(path: Path, exe: str | None) -> str:
+    return _json_client(path, exe)
 
 
-def codex_entry(exe: str) -> list[str]:
+def codex_entry(exe: str, env_vars: dict[str, str] | None = None) -> list[str]:
     """The [mcp_servers.revit] table for Codex and the ChatGPT desktop app (they share ~/.codex/config.toml)."""
-    return ["[mcp_servers.revit]", "command = " + json.dumps(exe),
-            f"startup_timeout_sec = {CODEX_STARTUP_TIMEOUT}", f"tool_timeout_sec = {CODEX_TOOL_TIMEOUT}",
-            "", "[mcp_servers.revit.env]", 'REVIT_MCP_SPLIT = "1"']
+    merged_env = {"REVIT_MCP_SPLIT": "1", **(env_vars or {})}     # what the user set in env wins, the rest is kept
+    lines = ["[mcp_servers.revit]", "command = " + json.dumps(exe),
+             f"startup_timeout_sec = {CODEX_STARTUP_TIMEOUT}", f"tool_timeout_sec = {CODEX_TOOL_TIMEOUT}",
+             "", "[mcp_servers.revit.env]"]
+    for key, value in merged_env.items():
+        # a JSON string is a valid TOML basic string; a key with anything but letters, digits, _ and - must be quoted
+        name = key if re.fullmatch(r"[A-Za-z0-9_-]+", key) else json.dumps(key)
+        lines.append(f"{name} = {json.dumps(str(value))}")
+    return lines
 
 
 def _codex_table(line: str) -> str | None:
     """The table a TOML header line names, without quotes or spaces; None for any other line."""
     t = line.strip()
-    if not t.startswith("[") or "]" not in t:
+    if not t.startswith("[") or t.startswith("[[") or "]" not in t:
         return None
-    return t[1:t.index("]")].replace('"', "").replace("'", "").replace(" ", "")
+    header = t[1:t.index("]")]
+    # Ignore trailing comments after ']' while rejecting non-header lines like array literals `[1, 2]`.
+    rest = t[t.index("]") + 1:].strip()
+    if rest and not rest.startswith("#"):
+        return None
+    return header.replace('"', "").replace("'", "").replace(" ", "")
+
+
+def _existing_codex_env(original: str) -> dict[str, str]:
+    """The variables the user added under [mcp_servers.revit.env] (REVIT_MCP_DESCRIPTION, REVIT_MCP_MAX_RESULT_CHARS
+    ...): the tables are rewritten, and a reinstall used to drop them. Empty when the file cannot be parsed."""
+    try:
+        import tomllib
+        parsed = tomllib.loads(original)
+    except Exception:  # noqa: BLE001
+        return {}
+    env = parsed.get("mcp_servers", {}).get(NAME, {}).get("env")
+    if not isinstance(env, dict):
+        return {}
+    return {str(k): str(v) for k, v in env.items()}
 
 
 def _codex(path: Path, exe: str | None) -> str:
     original = path.read_text(encoding="utf-8-sig")
+    prev_env = _existing_codex_env(original) if exe is not None else {}
     kept, in_revit, had = [], False, False
     for line in original.splitlines():
         table = _codex_table(line)
@@ -127,6 +218,8 @@ def _codex(path: Path, exe: str | None) -> str:
             # also [mcp_servers."revit"]: a second table for the same server would make the file invalid TOML
             in_revit = table == "mcp_servers.revit" or table.startswith("mcp_servers.revit.")
             had = had or in_revit
+        elif line.strip().startswith("[["):
+            in_revit = False
         if not in_revit:
             kept.append(line)
     if exe is None and not had:
@@ -134,7 +227,7 @@ def _codex(path: Path, exe: str | None) -> str:
     while kept and not kept[-1].strip():
         kept.pop()
     if exe is not None:
-        kept += [""] + codex_entry(exe)
+        kept += [""] + codex_entry(exe, prev_env)
     text = "\n".join(kept) + "\n"
     if exe is not None and text.strip() == original.replace("\r\n", "\n").strip():
         return "already configured"
@@ -148,9 +241,7 @@ def _codex(path: Path, exe: str | None) -> str:
     if parsed is not None and exe is not None and parsed.get("mcp_servers", {}).get(NAME, {}).get("command") != exe:
         raise RuntimeError("the revit entry was not found in the result; the file was left as it was")
     _backup(path)
-    temporary = path.with_name(path.name + ".tmp")
-    temporary.write_text(text, encoding="utf-8")
-    os.replace(temporary, path)
+    _atomic_write(path, text)
     if path.read_text(encoding="utf-8") != text:
         raise RuntimeError("written but different when read back")
     return "removed" if exe is None else "configured"
@@ -168,7 +259,7 @@ def run(exe: str | None) -> int:
         except Exception as exc:  # noqa: BLE001 - report every client, then fail at the end
             failed += 1
             print(f"Claude Desktop: FAILED: {path}: {exc}")
-    home = _env("USERPROFILE") or Path.home()
+    home = _home()
     codex = (_env("CODEX_HOME") or home / ".codex") / "config.toml"
     if codex.exists():
         try:
@@ -176,7 +267,13 @@ def run(exe: str | None) -> int:
         except Exception as exc:  # noqa: BLE001
             failed += 1
             print(f"Codex: FAILED: {codex}: {exc}")
+    for label, path, timeout in gemini_files(configuring=exe is not None):
+        try:
+            print(f"{label}: {_json_client(path, exe, timeout=timeout, default_split=True)}: {path}")
+        except Exception as exc:  # noqa: BLE001
+            failed += 1
+            print(f"{label}: FAILED: {path}: {exc}")
     if failed:
-        print("Add the entry by hand: Claude Desktop > Settings > Developer > Edit Config, inside \"mcpServers\": "
-              + json.dumps({NAME: {"command": exe or "<path of revit-mcp-server.exe>"}}))
+        print("Add the entry by hand (Claude Desktop: Settings > Developer > Edit Config; Gemini CLI and Antigravity: the "
+              "file named above), inside \"mcpServers\": " + json.dumps({NAME: {"command": exe or "<path of revit-mcp-server.exe>"}}))
     return 1 if failed else 0

@@ -22,6 +22,8 @@ internal static class SessionRead
         bool run = Flag(p, "run", true);
         int limit = Int(p, "limit", 50, 1, 2000);
         double budget = Dbl(p, "max_seconds") ?? 60;
+        // The rules run on Revit's main thread and the MCP server stops waiting after 630 s: no budget beyond that.
+        if (!(budget > 0 && budget <= 600)) throw new ArgumentException("max_seconds must be more than 0 and at most 600.");
         var sw = System.Diagnostics.Stopwatch.StartNew();
         var rows = new List<Obj>();
         bool stopped = false;
@@ -161,8 +163,7 @@ internal static class SessionRead
         string key = DocumentTarget.ModelKey(doc);
         if (Watches.TryGetValue(key, out var old) && !old.doc.IsValidObject) Watches.Remove(key);   // that model was closed
         if (Watches.ContainsKey(key)) throw new InvalidOperationException($"'{doc.Title}' is already watched. Read watch_changes, or watch_stop first.");
-        var w = new Watcher(rc.App.ActiveAddInId, key);
-        UpdaterRegistry.RegisterUpdater(w, doc, true);
+        // Resolve the request before registering, so a bad category leaves no updater behind that watch_stop cannot reach.
         ElementFilter filter;
         var names = new List<string>();
         if (Has(p, "category"))
@@ -172,9 +173,19 @@ internal static class SessionRead
             names = cats.Select(k => k.ToString()).ToList();
         }
         else filter = new LogicalOrFilter(new ElementIsElementTypeFilter(false), new ElementIsElementTypeFilter(true));
-        UpdaterRegistry.AddTrigger(w.GetUpdaterId(), doc, filter, Element.GetChangeTypeAny());
-        UpdaterRegistry.AddTrigger(w.GetUpdaterId(), doc, filter, Element.GetChangeTypeElementAddition());
-        UpdaterRegistry.AddTrigger(w.GetUpdaterId(), doc, filter, Element.GetChangeTypeElementDeletion());
+        var w = new Watcher(rc.App.ActiveAddInId, key);
+        UpdaterRegistry.RegisterUpdater(w, doc, true);
+        try
+        {
+            UpdaterRegistry.AddTrigger(w.GetUpdaterId(), doc, filter, Element.GetChangeTypeAny());
+            UpdaterRegistry.AddTrigger(w.GetUpdaterId(), doc, filter, Element.GetChangeTypeElementAddition());
+            UpdaterRegistry.AddTrigger(w.GetUpdaterId(), doc, filter, Element.GetChangeTypeElementDeletion());
+        }
+        catch
+        {
+            try { UpdaterRegistry.UnregisterUpdater(w.GetUpdaterId(), doc); } catch { /* best effort; the original error matters */ }
+            throw;
+        }
         Watches[key] = (w, doc);
         return new { watching = doc.Title, categories = names.Count > 0 ? names : null, since = w.Since,
                      note = "Changes by anyone (the user, Claude, other add-ins) in this model are listed by watch_changes until watch_stop or Revit closes." };

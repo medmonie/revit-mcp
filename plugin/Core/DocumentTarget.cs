@@ -23,24 +23,30 @@ internal static class DocumentTarget
         }
     }
 
-    // ModelKey is stable for the file (workbooks keep it). The live target also carries how many times this file was
-    // opened in this Revit session, so an id handed out before a close and reopen no longer matches the new instance.
-    private static readonly Dictionary<string, int> Opens = new Dictionary<string, int>(StringComparer.Ordinal);
+    // ModelKey is stable for the file (workbooks keep it). The live target adds a token for this open Document: copies of
+    // one model opened detached (no path, same creation GUID) share a ModelKey but not a token, and a close and reopen is
+    // a new Document, so an id handed out before it no longer matches. Called on Revit's main thread only.
+    private static readonly List<(Document doc, string token)> Tokens = new List<(Document, string)>();
+    private static int next;
 
-    public static void Opened(Document doc)
+    private static string Token(Document doc)
     {
-        string key = ModelKey(doc);
-        if (key == null) return;
-        lock (Opens) Opens[key] = (Opens.TryGetValue(key, out int n) ? n : 0) + 1;
+        lock (Tokens)
+        {
+            Tokens.RemoveAll(t => { try { return !t.doc.IsValidObject; } catch { return true; /* a disposed document */ } });
+            foreach (var t in Tokens)
+                if (t.doc.Equals(doc)) return t.token;
+            string token = (++next).ToString(CultureInfo.InvariantCulture);
+            Tokens.Add((doc, token));
+            return token;
+        }
     }
 
     public static string SessionId(Document doc)
     {
         string key = ModelKey(doc);
         if (key == null) return null;
-        int n;
-        lock (Opens) n = Opens.TryGetValue(key, out int v) ? v : 0;
-        return Session + ":" + key + (n > 1 ? ":" + n : "");
+        return Session + ":" + key + ":" + Token(doc);
     }
 
     public static void Verify(Rc rc, Obj args, bool required)

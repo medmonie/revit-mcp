@@ -1,6 +1,62 @@
 # Revit MCP implementation log
 
 
+
+## 2026-12-08 · Version 0.43.3 (Gemini CLI / Antigravity; fixes taken from Gemini's audit of 0.43.2)
+
+Each item of Gemini's audit and its decision: docs/0.43.3-AUDIT-CHANGES.md. Not built; add-in changes read, not run.
+
+| Change | Where | Test |
+|---|---|---|
+| Gemini CLI and Antigravity entries (split tools, one-hour timeout: timeout ms / timeoutSeconds) | client_config.py gemini_files, _json_client; install.bat, uninstall.bat, configure_clients.ps1, write_client_configs.py | smoke_test client_config_regression. Not run from either client |
+| Codex env kept on reinstall | client_config.py _existing_codex_env, codex_entry | same test (a quoted key, a table array after the revit tables) |
+| Held operation_id (queued / running / result_expired) refused | bridge_client.py REPLAYED_STATES | smoke_test bridge_regressions (scripted bridge) |
+| Cancelled read stops waiting within 1 s; edits wait | bridge_client.py receive loop | bridge_regressions: abandoned read under 2.5 s, abandoned edit recorded with replyDelivered false, deadlines 0.4 s and 1.6 s kept |
+| Title kept on an edit with document_id; unread keys on a discarding model_close; ids checked for workbook edits | bridge_client.py, server.py _check_ids | bridge_regressions |
+| Stream paths refused; limit as a whole number | xlsx_util.py xlsx_path, whole_number | smoke_test workbook_regressions |
+| Short rows padded; wall key; nan slab corners | excel_io.py | workbook_regressions (dimension stripped from the workbook) |
+| Finish totals by cell with EXACT; empty model; warnings as text | room_report.py, mep_report.py | workbook_regressions; both workbooks recalculated in LibreOffice before and after |
+| batch_read units to its steps; performance_adviser budget; unwritable edit result; too-large reply drained; startup survives a failed default update | DocumentActions.cs, SessionRead.cs, EditReceipts.cs, BridgeServer.cs | tests/live_v0433.py written for the first, second and fourth; none run |
+
+## 2026-12-05 · Version 0.43.2 (server-side audit fixes M2, M4, L12, L14)
+
+See CHANGELOG.md and claude/HANDOFF_revit_mcp_0.43.2.md in the Claude project. Not built at the time of writing.
+
+## 2026-12-05 · Version 0.43.1 (fixes from the 0.43.0 audit)
+
+| Finding | Fix | Test |
+|---|---|---|
+| H1 document_id per document | Core/DocumentTarget.cs: per-Document token (Document.Equals, pruned with IsValidObject); App.cs event counter removed | Revit 2024 (tests/live_v0431.py and by hand): two in-memory projects, a scratch central opened detached, two copies of it and two same-named copies in rev0 / rev1 all got distinct ids; each id read and closed its own document. Revit itself names detached copies uniquely (x_detached, x_detached_1), so the old key did not collide here |
+| H2 edit after a model switch | bridge_client.py: active model seen per Revit pid (ping, edit with document_id, model_open / new / close); a write without document_id is refused once if it changed | smoke_test audit_fixes (fake bridge switches the active model) |
+| M3 result size | server.py: compact JSON text; reads over REVIT_MCP_MAX_RESULT_CHARS (300,000) refused with an outline; write results never | smoke_test audit_fixes (20,000 limit, padded get_elements) |
+| L1 exit after stdin closes | server.py: join workers 3 s, then os._exit(0) | probe against a bridge that never answers: 3.0 s, exit 0 |
+| L2 unreadable input line | stdio_protocol.py: note on stderr, read on | same probe: nothing on stdout, two stderr notes |
+| L5 watch_start | SessionRead.cs: category resolved before RegisterUpdater; unregister if a trigger fails | Revit 2024: unknown category refused, watch_start walls then works, watch_stop |
+| L6, L7, L9, L11 | EditContext null-safe helper; MCP Status catches WriteBridgeFile errors; model_new closes on SaveAs failure; parse error text in the bridge reply | compiled for 2024 and 2027; Windows harnesses (run_checks_v0421) pass |
+| Not done (need a decision) | M1 SDK 2.x migration, M2 compact description default, M4 reject unknown op keys, M5 default allowed_roots / UNC, M6 three tools, M7 cancel for batch_read / pick, L8, L10, L12-L14 | |
+
+## 2026-12-04 · Version 0.43.0 (the three 0.42.2 follow-ups; empty-NWC guard)
+
+| Item | How | Live |
+|---|---|---|
+| mep_slope_set on Revit 2027 | LocationCurve set per run on both versions (unchanged method). Moving the fittings instead (ElementTransformUtils.MoveElement) was built and dropped: 2027 translated the connected runs with them, the slope stayed 2.083 % | 2027, Snowdon Towers Sample Plumbing, dry runs (tests/live_v043_2027.py): chain [1471158, 1473825] 2.1 / 2.083 % to 1.5 %, single run 1469825 to 1.5 %, 0 connections lost; 4 other chains refused by Revit ('can no longer keep the connectivity': a tee beyond the path cannot follow), reported in revitErrors |
+| link_set room_bounding | Edit/LinkOps.cs: WALL_ATTR_ROOM_BOUNDING on the RevitLinkType, Regenerate; no change when already as asked | 2024 HV + B-A-GN link (tests/live_v043_2024.py, never saved): false / true / true again (nothing changed) |
+| spaces_from_rooms regions fallback | Edit/SpaceOps.cs: no placed rooms in the link and regions_if_no_rooms (default true): host levels matching the link's levels, PlanTopology circuits, GetPointInside, skip where a space already is, NewSpace | 2024 HV ground floor dry run: mode regions, 21 spaces, 0 not enclosed; false keeps the refusal |
+| export_nwc guard | Edit/ExportOps.cs: counts visible model elements (cameras and section boxes excluded) and refuses 0; result modelElements | 2027 scratch (tests/live_step6_nwc.py): view with only non-structural walls in a structural template refused, no file; 4 structural walls exported (10.7 KB) and checked in Navisworks Manage 2027: the walls show. 0.42.2's 5.5 KB NWC held only a Levels node |
+| Note | A .nwc open in Navisworks is locked: export_nwc then fails after commit (postCommit failed, file left in the .revit-mcp-stage recovery folder) and says so | step6 test now checks postCommitFailed and the file time |
+
+## 2026-12-04 · Version 0.42.2 (junction fix; steps 3-6 tested)
+
+| Item | Result |
+|---|---|
+| PowerShell 7 harnesses | edit receipts, main thread, export publication pass (the publication test updated: an existing target is refused before anything moves) |
+| PathPolicy.IsLink | junction accepted in 0.42.1: WIN32_FIND_DATAW without Pack = 4 (600 bytes, tag read at 40 instead of 36). Fixed; junction refused live in 2027 |
+| Windows checks (2027 scratch) | family_create overwrite, export into an existing target, allowed folders, watch_changes limit: all as expected |
+| NWC (2027) | export_nwc of a scratch, coordination_model_link / _override / _manage all applied; NWC content not checked |
+| 0.42 MEP checks (2027, Task 05 detached) | reads pass; mep_slope_set refused by Revit 2027 on connected runs (2024 works): follow-up = move the fittings with the runs |
+| Links (2024, HV + B-A-GN + B-S-RC) | clearances 389 / 47, crossings 108, clashes 584 of 2,014; space enclosed by linked walls; no rooms / stacked / pad types / air terminals in these models |
+| Follow-ups | mep_slope_set for Revit 2027; link_set room_bounding; spaces_from_rooms fallback to bounded regions when the link has no rooms |
+
 ## 2026-11-30 · Version 0.42.0 (MEP review: sprinklers, hosting check, mep_slope_set; four read fixes)
 
 | Item | How | Live (Revit 2024, KTR15 G26 detached copies, tests/live_v042.py) |

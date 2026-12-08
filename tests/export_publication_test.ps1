@@ -25,6 +25,14 @@ namespace RevitMcpBridge
             catch (IOException error)
             {
                 if (overwrite && !blockSecond) throw;
+                if (!overwrite)
+                {
+                    // A target that already exists is refused before anything moves: no staging folder is left.
+                    if (!error.Message.Contains("Nothing was published") || Directory.GetDirectories(folder, ".revit-mcp-stage-*").Length != 0
+                        || File.Exists(Path.Combine(folder, "b.txt")) || File.ReadAllText(Path.Combine(folder, "a.txt")) != "original")
+                        throw new Exception("An existing target must refuse the whole set before publishing and leave no staging folder");
+                    return;
+                }
                 var stage = Directory.GetDirectories(folder, ".revit-mcp-stage-*").Single();
                 if (!error.Message.Contains(stage) || File.ReadAllText(Path.Combine(stage, "files", "b.txt")) != "new b")
                     throw new Exception("Missing recovery output or incorrect recovery path");
@@ -44,7 +52,7 @@ try {
     [RevitMcpBridge.PublicationCheck]::Run((Join-Path $testDir 'success'), $true, $false)
     [RevitMcpBridge.PublicationCheck]::Run((Join-Path $testDir 'existing'), $false, $false)
     [RevitMcpBridge.PublicationCheck]::Run((Join-Path $testDir 'partial'), $true, $true)
-    Write-Output 'Publication, no-overwrite and partial replacement recovery passed.'
+    Write-Output 'Publication, no-overwrite refusal before publishing and partial replacement recovery passed.'
 } finally {
     if ([IO.Path]::GetDirectoryName([IO.Path]::GetFullPath($testDir)) -eq $tempRoot.TrimEnd('\','/') -and (Test-Path -LiteralPath $testDir)) {
         Remove-Item -LiteralPath $testDir -Recurse -Force

@@ -13,10 +13,6 @@ public class App : IExternalApplication
         {
             MainThread.Init();
             BridgeServer.Start(application.ControlledApplication.VersionNumber);
-            var ca = application.ControlledApplication;
-            ca.DocumentOpened += (s, e) => { try { DocumentTarget.Opened(e.Document); } catch { /* identity only */ } };
-            ca.DocumentCreated += (s, e) => { try { DocumentTarget.Opened(e.Document); } catch { /* identity only */ } };
-            ca.DocumentSavedAs += (s, e) => { try { DocumentTarget.Opened(e.Document); } catch { /* identity only */ } };
         }
         catch (Exception ex)
         {
@@ -60,8 +56,10 @@ public class StatusCommand : IExternalCommand
 {
     public Result Execute(ExternalCommandData commandData, ref string message, ElementSet elements)
     {
-        BridgeServer.WriteBridgeFile();
-        TaskDialog.Show("Revit MCP bridge", BridgeServer.Describe());
+        string note = "";
+        try { BridgeServer.WriteBridgeFile(); }
+        catch (Exception ex) { note = "\n\nCould not make this Revit the default for Claude: " + ex.Message; }
+        TaskDialog.Show("Revit MCP bridge", BridgeServer.Describe() + note);
         return Result.Succeeded;
     }
 }

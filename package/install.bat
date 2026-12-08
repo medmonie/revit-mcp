@@ -1,6 +1,7 @@
 @echo off
 rem Revit MCP bridge installer. Installs the add-in for every Revit on this PC that the package was built for,
-rem the MCP server (a single exe, no Python needed), and adds "revit" to Claude Desktop and Codex.
+rem the MCP server (a single exe, no Python needed), and adds "revit" to Claude Desktop, Codex / ChatGPT desktop,
+rem Gemini CLI and Google Antigravity (each when it is installed for this user).
 setlocal
 cd /d "%~dp0"
 set "LOG=%~dp0install_result.txt"
@@ -80,6 +81,9 @@ rem Snippets for clients set up by hand (other PCs). Codex and the ChatGPT deskt
 >> "%SRV%\codex_mcp_config_snippet.toml" echo.
 >> "%SRV%\codex_mcp_config_snippet.toml" echo [mcp_servers.revit.env]
 >> "%SRV%\codex_mcp_config_snippet.toml" echo REVIT_MCP_SPLIT = "1"
+rem Gemini CLI counts its timeout in milliseconds, Antigravity in seconds under another name.
+> "%SRV%\gemini_mcp_config_snippet.json" echo { "mcpServers": { "revit": { "command": "%EXE:\=\\%", "timeout": 3600000, "env": { "REVIT_MCP_SPLIT": "1" } } } }
+> "%SRV%\antigravity_mcp_config_snippet.json" echo { "mcpServers": { "revit": { "command": "%EXE:\=\\%", "timeoutSeconds": 3600, "env": { "REVIT_MCP_SPLIT": "1" } } } }
 
 rem ---------------------------------------------------------------- MCP clients
 echo.
@@ -113,6 +117,7 @@ echo   1. Fully quit Claude Desktop (tray icon ^> Quit) and start it again.
 echo   2. Start Revit. When it asks about loading "Revit MCP bridge", choose Always Load.
 echo   3. Open a model and ask Claude: "Ping Revit and tell me which model is open."
 echo ChatGPT desktop app: it reads the Codex settings above ^(~/.codex/config.toml^); restart it to see revit under Settings ^> MCP servers.
+echo Gemini CLI / Antigravity: when listed above, restart it ^(in Gemini CLI, /mcp shows revit^).
 if not defined NO_PAUSE pause
 exit /b 0
 

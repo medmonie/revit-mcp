@@ -120,18 +120,25 @@ internal static class MepSlopeOps
         double s = slope / 100, d = 0;
         XYZ lastDown = null;
         var rows = new List<Obj>();
+        var targets = new List<(double up, double down)>();
         for (int i = 0; i < oriented.Count; i++)
         {
             var o = oriented[i];
             if (lastDown != null) d += Plan(lastDown, o.up);
             double zUp = z0 - s * d;
             d += Plan(o.up, o.down);
-            double zDown = z0 - s * d;
-            XYZ up = new XYZ(o.up.X, o.up.Y, zUp), down = new XYZ(o.down.X, o.down.Y, zDown);
+            targets.Add((zUp, z0 - s * d));
+            lastDown = o.down;
+        }
+        // Set each run's line; Revit moves the fittings between them. (0.43.0 tested moving the fittings instead: Revit 2027
+        // translates the connected runs with them and the slope does not change, so the run lines are set on both versions.)
+        for (int i = 0; i < oriented.Count; i++)
+        {
+            var o = oriented[i];
+            XYZ up = new XYZ(o.up.X, o.up.Y, targets[i].up), down = new XYZ(o.down.X, o.down.Y, targets[i].down);
             var lc = (LocationCurve)o.m.Location;
             try { lc.Curve = o.flipped ? Line.CreateBound(down, up) : Line.CreateBound(up, down); }
             catch (Exception ex) { throw new InvalidOperationException($"Revit refused to move run {o.m.Id.Value}: {ex.Message}"); }
-            lastDown = o.down;
         }
         doc.Regenerate();
 

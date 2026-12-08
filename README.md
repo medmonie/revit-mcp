@@ -1,6 +1,6 @@
 # Revit MCP bridge
 
-**Version 0.42 · Autodesk Revit 2027 and 2024 · Windows**
+**Version 0.43 · Autodesk Revit 2027 and 2024 · Windows**
 
 Lets Claude work in the model that is open in Revit on this computer: read it, measure it, check it, and, after you allow
 it once per Revit session, build and fix it. One tool covers modelling, editing, quantity surveying, model QA, CAD to
@@ -36,7 +36,8 @@ The bridge connection stays on this machine. MCP results are returned to the con
 
 ### Option A - installer zip (any PC, recommended)
 
-Needs Revit 2024 and/or 2027 and an MCP client: Claude Desktop, the ChatGPT desktop app, or Codex. **Nothing else**:
+Needs Revit 2024 and/or 2027 and an MCP client: Claude Desktop, the ChatGPT desktop app, Codex, Gemini CLI or Google
+Antigravity. **Nothing else**:
 the package includes the MCP server as one exe, so no Python, no .NET SDK and no build.
 
 1. Close Revit and quit Claude Desktop completely (tray icon > Quit). Claude Desktop can otherwise write its own copy
@@ -51,15 +52,16 @@ the package includes the MCP server as one exe, so no Python, no .NET SDK and no
      `RevitMcpBridge\RevitMcpBridge.dll`), and clears the "downloaded from the internet" mark that stops Revit 2024
      loading a DLL from a zip;
    - installs the server: `%LOCALAPPDATA%\RevitMcpBridge\revit-mcp-server.exe`;
-   - **adds `"revit"` to Claude Desktop** (`claude_desktop_config.json`, normal and Microsoft Store installs) **and to
-     Codex** (`~/.codex/config.toml`), keeping every other server (`civil3d` ...) and setting. The previous file is
+   - **adds `"revit"` to Claude Desktop** (`claude_desktop_config.json`, normal and Microsoft Store installs), **to
+     Codex** (`~/.codex/config.toml`) **and to Gemini CLI and Google Antigravity** (see below), each when it is
+     installed, keeping every other server (`civil3d` ...) and setting. The previous file is
      saved next to it as `.bak-<date>`. The server exe does this itself (`--configure-clients`), so company policies
      that block PowerShell scripts cannot stop it; it also creates the file when Claude Desktop was never started, and
      lists every file it changed (or why it could not) in the window and in `install_result.txt`.
 3. Start Claude Desktop again.
 4. Start Revit. The first time it asks whether to load the unsigned add-in: choose **Always Load**. A panel
    **Claude MCP** appears on the **Add-Ins** tab.
-5. Open a model and ask: *"Ping Revit and tell me which model is open."* The answer shows the add-in version (0.42.1),
+5. Open a model and ask: *"Ping Revit and tell me which model is open."* The answer shows the add-in version (0.43.3),
    the Revit version, and the active model's `documentId`.
 
 **ChatGPT desktop app.** It shares Codex's settings file (`~/.codex/config.toml`), so the `revit` entry that
@@ -67,6 +69,18 @@ the package includes the MCP server as one exe, so no Python, no .NET SDK and no
 Settings > MCP servers > Add server, name `revit`, STDIO, the server path printed by `install.bat` as the command (no
 arguments), Save, Restart. The installer's entry also sets `tool_timeout_sec = 3600`: Codex and ChatGPT stop a tool
 call after 60 s by default, shorter than a long edit or batch read.
+
+**Gemini CLI and Google Antigravity.** `install.bat` adds `revit` to Gemini CLI's `~/.gemini/settings.json` (under
+`%GEMINI_CLI_HOME%` when that is set) and to Antigravity's `~/.gemini/config/mcp_config.json` (and
+`~/.gemini/antigravity/mcp_config.json`, which earlier Antigravity releases read), each when it is there; your other
+servers and settings, and anything you added to the `revit` entry, are kept. As for Codex, the entry sets
+`REVIT_MCP_SPLIT = "1"` (separate `revit_read` and `revit_edit` tools) and a one-hour limit per tool call, in each
+client's own key: `"timeout": 3600000` (milliseconds) for Gemini CLI, whose default is 10 minutes, and
+`"timeoutSeconds": 3600` for Antigravity, whose default stops a tool call after 180 s. Restart the client afterwards;
+in Gemini CLI `/mcp` lists the server (in a folder Gemini CLI does not trust, a local server stays disconnected until
+you trust the folder). By hand: the `revit` entry of `gemini_mcp_config_snippet.json` or
+`antigravity_mcp_config_snippet.json`, saved next to the server. The settings writer is covered by the smoke
+test; the server itself has not yet been run from Gemini CLI or Antigravity.
 
 If `install.bat` could not change a client's settings, it says so; add this inside `"mcpServers"` by hand (the
 snippets are also saved next to the server):
@@ -76,7 +90,7 @@ snippets are also saved next to the server):
 ```
 
 **Update:** close Revit and the MCP client, run the new `install.bat`, start both again. **Uninstall:** `uninstall.bat`
-removes the add-in, the server and the `revit` entry from Claude Desktop and Codex.
+removes the add-in, the server and the `revit` entry from Claude Desktop, Codex, Gemini CLI and Antigravity.
 
 ### Option B - from this source folder (the development PC)
 
@@ -87,7 +101,8 @@ Needs the .NET 10 SDK and Python 3.10+.
    `%APPDATA%\Autodesk\Revit\Addins\<year>\`. The result is in `build_result.txt` (`EXIT_2027=0` / `EXIT_2024=0` means
    built and deployed).
 3. Double-click **`setup_server.bat`** (once). It creates `server\.venv`, installs `mcp` and `openpyxl` and writes
-   `claude_config_snippet.json` and `codex_config_snippet.toml` using the current project folder.
+   `claude_config_snippet.json`, `codex_config_snippet.toml`, `gemini_config_snippet.json` and
+   `antigravity_config_snippet.json` using the current project folder.
 4. In Claude: **Settings > Developer > Edit Config**. Add the `"revit"` entry from the snippet to `mcpServers`:
    ```json
    "revit": {
@@ -105,6 +120,9 @@ Needs the .NET 10 SDK and Python 3.10+.
 
 For **local Codex on Windows** the installer (option A) or `codex_config_snippet.toml` (option B) adds the server with
 separate `revit_read` and `revit_edit` tools.
+
+For **Gemini CLI** and **Google Antigravity** the installer (option A) or `gemini_config_snippet.json` /
+`antigravity_config_snippet.json` (option B) does the same, with the one-hour tool timeout described above.
 
 For **ChatGPT web**, a workspace with custom MCP and Secure MCP Tunnel access can route the local stdio command through a private tunnel. See the [OpenAI Secure MCP Tunnel setup](https://developers.openai.com/api/docs/guides/secure-mcp-tunnels).
 
@@ -146,10 +164,17 @@ Buttons on **Add-Ins > Claude MCP**:
 > **Read-only from the Claude side.** Set the environment variable `REVIT_MCP_SPLIT=1` for the server: Claude then
 > shows two tools, `revit_read` and `revit_edit`, which you can allow separately.
 
-> **Tool description size.** By default the description Claude receives lists every action and edit operation with its
-> summary and parameters (about 49,000 characters, carried by every conversation). Set `REVIT_MCP_DESCRIPTION=compact`
-> for the server to list names and parameter names only (about 20,000 characters); Claude then asks `help` for what an
-> action does and what its parameters mean.
+> **Tool description size.** The description Claude receives lists every action and edit operation by name with its
+> parameter names (about 28,000 characters, carried by every conversation). Claude asks `help` for what an action
+> does and what its parameters mean. Set `REVIT_MCP_DESCRIPTION=full` for the server to put every summary and
+> parameter description into the description itself (about 79,000 characters); that was the default up to 0.43.1.
+
+> **Result size.** Results reach Claude as compact JSON. A read whose result is over 300,000 characters is refused with an
+> outline of what it holds, so Claude narrows it (limit, level, view, category) instead of filling the conversation.
+> Set `REVIT_MCP_MAX_RESULT_CHARS` for the server to change the limit (0 turns it off). Results of edits are never held back.
+
+> **Switching models.** If you activate another model in Revit after Claude has read one, Claude's next edit that does
+> not name its model is refused once with both model names, so element ids read from one model are not applied to another.
 
 ---
 
@@ -208,7 +233,7 @@ request. Receipts last until Revit closes (the latest 128 results are kept).
     ] } }
 ```
 
-Every action and parameter: **[docs/ACTIONS.md](docs/ACTIONS.md)**, or ask Claude for `help` (optionally on one topic).
+Every action and parameter: **[docs/ACTIONS.md](docs/ACTIONS.md)**, or ask Claude for `help` (a list of every action; with a topic, its parameters).
 
 ---
 
@@ -547,7 +572,7 @@ action. Parameters for every one: [docs/ACTIONS.md](docs/ACTIONS.md).
 
 | Action | What it does |
 |---|---|
-| `help` | Every action and parameter, or one topic; flags differences between server and add-in |
+| `help` | Every action with its summary; with a topic (a name, a group, `edit`, `all`) its parameters; flags differences between server and add-in |
 | `qs_report` | QS workbook (.xlsx) from the read actions; reads only, writes the file |
 | `room_report` | Room data and finishes workbook (.xlsx): rooms, finishes with measured areas, totals per finish, wall faces by type, openings, QA; reads only, writes the file |
 | `mep_report` | MEP quantities workbook (.xlsx): runs by system / size / type / level, fittings and devices, insulation, panels and circuits; reads only, writes the file |
@@ -706,8 +731,11 @@ Also good to know:
   (`#` starts a comment), for example your project drive and share. Every path a request names (models to open,
   families, links, exports, workbooks) must then lie inside one of them. Without the file any full path is accepted.
   Device paths (`\\?\`, `\\.\`) are always refused.
-- **Ignored options are reported.** An option that the add-in never read and that the catalogue does not list for that
-  action (usually a misspelling) comes back as `ignoredParams` instead of being dropped silently.
+- **Unknown options.** An edit operation that carries a parameter the catalogue does not list for it (usually a
+  misspelling) is refused before anything is sent to Revit, with the nearest known name and the operation's
+  parameters. On a read, an option that the add-in never read and the catalogue does not list comes back as
+  `ignoredParams`. Set `REVIT_MCP_LENIENT_PARAMS=1` for the server to send such edits anyway and report the option
+  afterwards, as up to 0.43.1.
 - **Sanity limits.** 500 operations per batch; coordinates more than about 30 km from the origin are rejected as unit
   mistakes; requests up to 4 MB; lists are cut at their `limit` and say so (`truncated: true`); long checks
   (`find_overlaps`, `join_overlaps`) stop at a time budget and continue with `resume_after`.

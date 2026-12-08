@@ -5,13 +5,15 @@
 2. Download **RevitMcp.zip** below, unzip it and double-click **install.bat** as the Windows user who runs Revit
    (not *Run as administrator*: it installs into the current user's profile and stops if it runs as another account).
    It installs the add-in for Revit 2024 and/or 2027, the MCP server (one exe), and adds `revit` to Claude Desktop
-   (all its settings files, 6.x included) and to Codex. Your other servers and your own `revit` settings are kept; each
-   settings file is backed up first.
+   (all its settings files, 6.x included), to Codex, and to Gemini CLI and Google Antigravity when they are installed.
+   Your other servers and your own `revit` settings are kept; each settings file is backed up first.
 3. Start Claude Desktop, start Revit, choose **Always Load** when asked, open a model and ask
-   *"Ping Revit and tell me which model is open."* (it shows 0.42.1).
+   *"Ping Revit and tell me which model is open."* (it shows 0.43.3).
 
 ChatGPT desktop shares the Codex settings (`~/.codex/config.toml`), so it gets the `revit` server from the same install
-(tool timeout 3600 s, startup 30 s). Uninstall: `uninstall.bat` from the same zip.
+(tool timeout 3600 s, startup 30 s). Gemini CLI (`~/.gemini/settings.json`) and Antigravity
+(`~/.gemini/config/mcp_config.json`) get the same one-hour tool timeout in their own keys. Uninstall: `uninstall.bat`
+from the same zip.
 Full guide: [README](https://github.com/medmonie/revit-mcp#readme).
 
 ## New in 0.41.0 (89 read actions, 233 edit operations)

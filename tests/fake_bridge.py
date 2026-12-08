@@ -39,6 +39,10 @@ def permission() -> dict:
 
 
 def handle(method: str, params: dict):
+    global DOCUMENT_ID
+    if method == "fake_switch":   # test hook: the user activates another model
+        DOCUMENT_ID, STATE["model"] = params["document_id"], params["model"]
+        return {"documentId": DOCUMENT_ID}
     if method in catalog.WORKSHARE_ACTIONS:
         if params.get("document_id") != DOCUMENT_ID or not params.get("operation_id"):
             raise ValueError("Expected document and operation IDs.")
@@ -64,7 +68,7 @@ def handle(method: str, params: dict):
         RECEIPTS[op_id] = (params, receipt)
         return receipt
     if method == "ping":
-        return {"bridgeVersion": catalog.BRIDGE_VERSION, "revitVersion": REVIT, "activeModel": os.environ.get("FAKE_MODEL", "Fake.rvt"),
+        return {"bridgeVersion": catalog.BRIDGE_VERSION, "revitVersion": REVIT, "activeModel": STATE.get("model") or os.environ.get("FAKE_MODEL", "Fake.rvt"),
                 "editingAllowed": STATE["editingAllowed"], "documentId": DOCUMENT_ID, "modelKey": MODEL_KEY}
     if method == "list_actions":
         return {"bridgeVersion": catalog.BRIDGE_VERSION, "revitVersion": "2027",
@@ -83,6 +87,7 @@ def handle(method: str, params: dict):
                        "target": "instance", "kind": "String", "readOnly": False} for n in names}
         elems = [{**c, "params": {n: STATE.get(f"{c['id']}:{details[n]['key']}") for n in names},
                   "parameterInfo": details} for c in elems]
+        elems = elems + [{**elems[0], "id": 5000 + i, "comment": "x" * 200} for i in range(params.get("fake_pad", 0))] if elems else elems
         limit = params.get("limit", 100)
         out = {"units": "mm", "count": min(limit, len(elems)), "truncated": len(elems) > limit, "elements": elems[:limit]}
         if out["truncated"]:

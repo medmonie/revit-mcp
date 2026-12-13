@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import os
 
-BRIDGE_VERSION = "0.43.3"   # keep plugin/BridgeInfo.cs in step; the tests check it
+BRIDGE_VERSION = "0.44.0"   # keep plugin/BridgeInfo.cs in step; the tests check it
 
 Entry = tuple[str, dict[str, str]]
 Group = dict[str, Entry]
@@ -190,6 +190,14 @@ READ_GROUPS: dict[str, Group] = {
         "list_documentation": ("What documentation refers to by name: view templates (and how many views use each), filters, revisions, "
                                "scope boxes, title blocks.",
                                {"kind?": "view_templates | filters | revisions | scope_boxes | title_blocks; default all"}),
+        "view_template_info": ("View templates: without template, each one with the views using it and the view types that give it to new "
+                               "views (and every view type's default). With template: its scale, detail level, discipline, visual style, "
+                               "phase filter, view range, the properties it controls and does not, hidden categories, filters with "
+                               "overrides, and the views using it.",
+                               {"template?": "view template name or id", "limit?": "views listed, default 200"}),
+        "list_reference_planes": ("Reference planes: name, ends, length, normal, vertical or not, and how many work planes were made from "
+                                  "each (work-plane based elements hosted on it).",
+                                  {"name_contains?": "", "limit?": "default 500"}),
         "list_detailing": ("What drafting and detailing can use: line styles, filled region types, detail components (line-based or not), "
                            "detail groups, repeating detail types, drafting views and legends; in this model or another open one "
                            "(the source for views_copy_from).",
@@ -311,8 +319,8 @@ READ_GROUPS: dict[str, Group] = {
                       "%TEMP%\\RevitMcpScratch so Revit can make it active. The scratch file remains there after model_close.",
                       {"template?": "full .rte path; default Revit's default project template", "activate?": "default true"}),
         "batch_read": ("Run one read action over several model files: each is opened in the background (workshared files detached), read, "
-                       "and closed without saving. Per file: ok, seconds, the action's result or the error. Stops at max_seconds; continue "
-                       "with resume_after.",
+                       "and closed without saving. Per file: ok, seconds, the action's result or the error. Stops at max_seconds (at most 3600) "
+                       "or, after the current file, when the call is cancelled (cancelled: true); continue with resume_after.",
                        {"action?": "a read action, e.g. count_by_category, takeoff, model_health, list_warnings, check_names",
                         "params?": "that action's parameters (units given on batch_read itself apply to an action that names none)",
                         "actions?": "instead of action: list of {action, params} run on each file while it is open (at most 20)", "folder?": "full folder path", "paths?": "full .rvt paths",
@@ -348,8 +356,9 @@ READ_GROUPS: dict[str, Group] = {
                  "Esc cancels (picked: false). Active model only; nothing is changed. Revit accepts no other request until the user "
                  "picks or presses Esc, so tell the user first.",
                  {"kind?": "element (default) | elements | point", "prompt?": "text shown in Revit's status bar", "category?": "only these categories can be picked"}),
-        "watch_start": ("Start listing what changes in this model (added, modified, deleted elements, by anyone) until watch_stop.",
-                        {"category?": "only these categories; default all"}),
+        "watch_start": ("Start listing what changes in this model (added, modified, deleted elements, by anyone). Recording stops by itself "
+                        "after 'minutes' or at 20,000 changes; reading the last changes of an ended watch removes it.",
+                        {"category?": "only these categories; default all", "minutes?": "default 120, at most 1440"}),
         "watch_changes": ("What changed since watch_start (or since the last read): ids, kind of change, category, counts.",
                           {"clear?": "default true: start a new list after reading", "limit?": "default 500"}),
         "watch_stop": ("Stop watching this model.", {}),
@@ -387,6 +396,9 @@ READ_GROUPS: dict[str, Group] = {
                                  {"operation_id?": "the edit operation ID; omit to list recent writes",
                                   "pid?": "Revit process ID from the receipt or transport error"}),
         "list_actions": ("What the installed add-in supports (names only). Use 'help' for descriptions.", {}),
+        "cancel": ("Stop a batch_read that is running in Revit (after the file it is reading). The server sends this itself when a "
+                   "batch_read call is cancelled or times out; edits are never interrupted, other reads finish on their own.",
+                   {"of?": "what is being cancelled, for the audit log"}),
     },
 }
 
@@ -449,7 +461,7 @@ EDIT_ACTION = (
     "Model edits run in one transaction. Dry runs list first-pass purge candidates and roll back simulated model changes. Saving and exporting run after commit "
     "and report their own outcomes in postCommit. "
     "Editing needs a ONE-TIME permission per Revit session: the first edit returns at once with permission 'not granted' "
-    "and opens a Yes/No dialog in Revit (or the user presses Add-Ins > Claude MCP > Allow Editing). Ask the user to click "
+    "and opens a Yes/No dialog in Revit (or the user presses Add-Ins > MCP Bridge > Allow Editing). Ask the user to click "
     "Yes, confirm with get_edit_permission, then send the edit again as a new request."
 )
 
@@ -523,7 +535,7 @@ EDIT_GROUPS: dict[str, Group] = {
                           "corners, or one triangle mesh (vertices + faces). Named, so replace:true swaps the previous set; delete removes them.",
                           {"points?": "list of " + XYZ + " or {point | where | at, label?} items", "boxes?": "list of {min: " + XYZ + ", max: " + XYZ + ", label?}",
                            "mesh?": "{vertices: [" + XYZ + "...], faces: [[i, j, k]...] (0-based), closed?: default true, label?}",
-                           "name?": "set name, default 'Claude marker'", "shape?": "sphere (default) | cube, for points", "size?": "marker size, default 300 mm",
+                           "name?": "set name, default 'MCP marker'", "shape?": "sphere (default) | cube, for points", "size?": "marker size, default 300 mm",
                            "level?": "z of [x, y] points (default z 0)", "category?": "default generic models", "comment?": "Comments value",
                            "replace?": "true: delete earlier shapes of the same name first"}),
         "family_place": ("Place any loadable family (generic model, equipment, furniture ...) at points: level-based on the level; wall-based "
@@ -674,15 +686,38 @@ EDIT_GROUPS: dict[str, Group] = {
         "color_by_parameter": ("Colour elements in a view by the values of a parameter: one filter per value with a solid colour fill; returns "
                                "the colour legend.",
                                {"categories": CATEGORY_LIST, "parameter": "parameter name, e.g. Type Mark, Structural Material, Comments",
-                                "colors?": "{value: colour}: fixed colours for some values", "prefix?": "filter name prefix, default 'Claude - '",
+                                "colors?": "{value: colour}: fixed colours for some values", "prefix?": "filter name prefix, default 'MCP - '",
                                 "view?": VIEW}),
         "graphics_override": ("Override graphics for elements or categories in a view (colour, line weight, halftone, transparency, fill), "
-                              "hide / unhide them, or reset the overrides.",
+                              "hide / unhide them, or reset the overrides. A view template's name works as the view: its category "
+                              "overrides then apply to every view using it (templates take categories, not ids).",
                               {"ids?": IDS, "categories?": CATEGORY_LIST, "hide?": "true hides, false unhides", "reset?": "true clears overrides",
-                               "view?": VIEW, **OVERRIDES}),
+                               "view?": VIEW + ", or a view template name", **OVERRIDES}),
         "view_template_create": ("Create a view template from a view's settings.", {"view": "view name or id", "name": "template name"}),
-        "view_template_apply": ("Apply a view template to views ('none' removes it).",
-                                {"views": "view names", "template": "view template name, or 'none'"}),
+        "view_template_apply": ("Apply a view template to views ('none' removes it): named views, and / or every view of some view types, "
+                                "narrowed by level and name. Views the template does not fit are listed as refused.",
+                                {"views?": "view names", "template": "view template name, or 'none'",
+                                 "view_types?": "view type names as in Revit (e.g. Structural Plan, Floor Plan, Building Section, 3D View)",
+                                 "view_type?": "one view type name", "level?": "only views of this level", "name_contains?": "only views whose name has this",
+                                 "only_without_template?": "default false: true leaves views that already have a template"}),
+        "view_template_set": ("Change a view template: its settings (as view_set), visual style, phase filter, categories hidden or shown, "
+                              "and which properties it controls (the Include column of Revit's View Templates dialog). Views using it follow.",
+                              {"template": "view template name or id", "name?": "new name", "scale?": "", "detail_level?": "coarse | medium | fine",
+                               "discipline?": "architectural | structural | mechanical | electrical | plumbing | coordination",
+                               "view_range?": "plan templates: {top?, cut?, bottom?, depth?} offsets from each plane's level",
+                               "visual_style?": "wireframe | hidden_line | shaded | shaded_with_edges | consistent_colors | realistic | realistic_with_edges",
+                               "phase_filter?": "phase filter name", "hide_categories?": CATEGORY_LIST, "show_categories?": CATEGORY_LIST,
+                               "include?": "property names the template should control, e.g. View Scale, V/G Overrides Model, View Range (view_template_info lists them)",
+                               "exclude?": "property names it should stop controlling (views set them themselves)",
+                               "include_all?": "true: control every property", "exclude_all?": "true: control none (then include some)"}),
+        "view_template_duplicate": ("Copy a view template under a new name (to make a variant of it).",
+                                    {"template": "view template name or id", "name": "name of the copy"}),
+        "view_template_default": ("Set the view template that new views of a view type get (Revit's 'View template applied to new views' "
+                                  "on the view type), or 'none'. Views made in Revit and through this bridge (view_plan_create, "
+                                  "section_create ...) then get it. Existing views are not changed: use view_template_apply. A template "
+                                  "of another kind of view (a plan template for a section type) is refused and listed.",
+                                  {"template": "view template name, or 'none'", "view_type?": "view type name, e.g. Structural Plan",
+                                   "view_types?": "several view type names"}),
         "dimension_elements": ("Dimension elements in a plan: a chain through the outer faces of each element (and grids) along x, y or both, "
                                "placed beyond the elements.",
                                {"ids?": IDS, "categories?": CATEGORY_LIST + " (elements shown in the view)", "direction?": "x | y | both (default)",
@@ -902,6 +937,18 @@ EDIT_GROUPS: dict[str, Group] = {
         "reference_plane_create": ("Create a reference plane through a line (vertical by default).",
                                    {"start": XYZ, "end": XYZ, "cut?": XYZ + " a direction in the plane, default up (vertical plane)",
                                     "name?": "", "view?": VIEW}),
+        "reference_planes_create": ("Create several reference planes: from lines, and / or parallel to a grid or reference plane at offsets "
+                                    "(positive to the left of the datum's start -> end). Names must be unique in the model.",
+                                    {"planes?": "list of {start: " + XYZ + ", end: " + XYZ + ", cut?: " + XYZ + ", name?}",
+                                     "parallel_to?": "grid or reference plane name", "offsets?": "with parallel_to: list of distances, e.g. [1500, -1500]",
+                                     "names?": "with parallel_to: one name per offset", "prefix?": "with parallel_to: names prefix1, prefix2 ...",
+                                     "if_exists?": "fail (default) | skip: a plane name already in the model", "view?": VIEW}),
+        "reference_plane_set": ("Change a reference plane: rename it, move it along its normal, set its ends, or flip it.",
+                                {"plane": "reference plane name or id", "name?": "", "offset?": "distance to move it along its normal",
+                                 "start?": XYZ + " new start (bubble) end", "end?": XYZ + " new free end", "flip?": "true flips it"}),
+        "work_plane_set": ("Set a view's work plane to a reference plane, level or grid (for work-plane based families and model lines placed "
+                           "in that view).",
+                           {"plane": "reference plane, level or grid name (or id)", "view?": VIEW, "show?": "default false: true shows the work plane"}),
         "align_lock": ("Lock element faces to a grid or reference plane (Revit's Align padlock). The element's face parallel to the datum must lie "
                        "on it, or move: true moves the element onto it first.",
                        {"datum": "grid or reference plane id", "ids": IDS, "move?": "default false", "tolerance?": "default 1 mm", "view?": VIEW + " (plan or section)"}),

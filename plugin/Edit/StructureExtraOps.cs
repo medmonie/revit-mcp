@@ -310,7 +310,7 @@ internal static class StructureExtraOps
     private static object MarkerCreate(EditContext c, Obj p)
     {
         var doc = c.Doc;
-        string name = Str(p, "name") ?? "Claude marker";
+        string name = Str(p, "name") ?? "MCP marker";
         var cat = Has(p, "category") ? Find.Cat(doc, NeedStr(p, "category")) : BuiltInCategory.OST_GenericModel;
         var catId = new ElementId(cat);
         if (!DirectShape.IsValidCategoryId(catId, doc)) throw new ArgumentException($"DirectShape cannot use the category {cat}.");

@@ -74,7 +74,7 @@ internal static class SessionRead
     {
         var ui = rc.UiDoc;
         string kind = Choice(p, "kind", "element", "element", "elements", "point");
-        string prompt = Str(p, "prompt") ?? (kind == "point" ? "Claude: pick a point" : kind == "elements" ? "Claude: pick elements, then Finish" : "Claude: pick an element");
+        string prompt = Str(p, "prompt") ?? (kind == "point" ? "MCP: pick a point" : kind == "elements" ? "MCP: pick elements, then Finish" : "MCP: pick an element");
         HashSet<long> cats = null;
         if (Has(p, "category"))
             cats = new HashSet<long>(Find.Cats(ui.Document, p, "category").Select(k => (long)(int)k));
@@ -121,6 +121,8 @@ internal static class SessionRead
         public readonly Dictionary<long, string> Changes = new Dictionary<long, string>();   // id -> added | modified | deleted
         public int Events;
         public bool Overflow;
+        public DateTime Expires = DateTime.MaxValue;
+        public bool Expired => DateTime.UtcNow >= Expires;
 
         public Watcher(AddInId addin, string modelKey)
         {
@@ -130,6 +132,9 @@ internal static class SessionRead
 
         public void Execute(UpdaterData data)
         {
+            // An expired or full watch stops recording at once (an updater cannot unregister itself here); the next watch
+            // call on this model removes it, so it no longer runs in every transaction.
+            if (Overflow || Expired) return;
             lock (Gate)
             {
                 Events++;
@@ -152,7 +157,7 @@ internal static class SessionRead
         public UpdaterId GetUpdaterId() => _id;
         public ChangePriority GetChangePriority() => ChangePriority.Annotations;
         public string GetUpdaterName() => "Revit MCP change watch";
-        public string GetAdditionalInformation() => "Lists what changes in the model while Claude watches; changes nothing.";
+        public string GetAdditionalInformation() => "Lists what changes in the model while the MCP bridge watches; changes nothing.";
     }
 
     private static readonly Dictionary<string, (Watcher w, Document doc)> Watches = new Dictionary<string, (Watcher, Document)>();
@@ -162,6 +167,7 @@ internal static class SessionRead
         var doc = rc.Doc;
         string key = DocumentTarget.ModelKey(doc);
         if (Watches.TryGetValue(key, out var old) && !old.doc.IsValidObject) Watches.Remove(key);   // that model was closed
+        else if (old.w != null && (old.w.Expired || old.w.Overflow)) Unregister(old.w, old.doc);  // ended: make way for a new one
         if (Watches.ContainsKey(key)) throw new InvalidOperationException($"'{doc.Title}' is already watched. Read watch_changes, or watch_stop first.");
         // Resolve the request before registering, so a bad category leaves no updater behind that watch_stop cannot reach.
         ElementFilter filter;
@@ -174,6 +180,8 @@ internal static class SessionRead
         }
         else filter = new LogicalOrFilter(new ElementIsElementTypeFilter(false), new ElementIsElementTypeFilter(true));
         var w = new Watcher(rc.App.ActiveAddInId, key);
+        int minutes = Int(p, "minutes", 120, 1, 1440);
+        w.Expires = DateTime.UtcNow.AddMinutes(minutes);
         UpdaterRegistry.RegisterUpdater(w, doc, true);
         try
         {
@@ -187,8 +195,9 @@ internal static class SessionRead
             throw;
         }
         Watches[key] = (w, doc);
-        return new { watching = doc.Title, categories = names.Count > 0 ? names : null, since = w.Since,
-                     note = "Changes by anyone (the user, Claude, other add-ins) in this model are listed by watch_changes until watch_stop or Revit closes." };
+        return new { watching = doc.Title, categories = names.Count > 0 ? names : null, since = w.Since, until = w.Expires, minutes,
+                     note = $"Changes by anyone (the user, the AI assistant, other add-ins) in this model are listed by watch_changes. Recording stops after {minutes} min, " +
+                            "at 20,000 changes, at watch_stop or when Revit closes." };
     }
 
     private static (Watcher w, Document doc) WatchOf(Rc rc)
@@ -217,6 +226,8 @@ internal static class SessionRead
                 if (w.Changes.Count == 0) w.Overflow = false;
             }
         }
+        bool ended = w.Expired || overflow;
+        if (ended && clear && items.Count <= limit) Unregister(w, doc);   // everything recorded has been read: stop running
         var rows = items.Take(limit).Select(kv =>
         {
             var e = kv.Value == "deleted" ? null : doc.GetElement(new ElementId(kv.Key));
@@ -224,19 +235,25 @@ internal static class SessionRead
         }).ToList();
         return new
         {
-            model = doc.Title, since = w.Since, events, count = items.Count, truncated = items.Count > limit, overflow, cleared = clear,
+            model = doc.Title, since = w.Since, until = w.Expires, ended, stopped = ended && clear && items.Count <= limit,
+            events, count = items.Count, truncated = items.Count > limit, overflow, cleared = clear,
             added = items.Count(x => x.Value == "added"), modified = items.Count(x => x.Value == "modified"), deleted = items.Count(x => x.Value == "deleted"),
             byCategory = rows.Where(r => r.category != null).GroupBy(r => r.category).Select(g => new { category = g.Key, count = g.Count() }).OrderByDescending(x => x.count).ToList(),
             items = rows,
         };
     }
 
-    public static object WatchStop(Rc rc, Obj p)
+    private static void Unregister(Watcher w, Document doc)
     {
-        var (w, doc) = WatchOf(rc);
         try { UpdaterRegistry.RemoveAllTriggers(w.GetUpdaterId()); } catch { /* document closing */ }
         try { UpdaterRegistry.UnregisterUpdater(w.GetUpdaterId(), doc); } catch { /* already gone */ }
         Watches.Remove(w.ModelKey);
+    }
+
+    public static object WatchStop(Rc rc, Obj p)
+    {
+        var (w, doc) = WatchOf(rc);
+        Unregister(w, doc);
         int left;
         lock (w.Gate) left = w.Changes.Count;
         return new { stopped = doc.Title, unreadChanges = left };
@@ -262,7 +279,7 @@ internal static class SessionRead
         public string GetVendorId() => "RevitMcp";
         public ExternalServiceId GetServiceId() => ExternalServices.BuiltInExternalServices.DirectContext3DService;
         public string GetName() => "Revit MCP preview";
-        public string GetDescription() => "Temporary lines Claude shows before an edit; not part of the model.";
+        public string GetDescription() => "Temporary lines the AI assistant shows before an edit; not part of the model.";
         public string GetApplicationId() => "";
         public string GetSourceId() => "";
         public bool UsesHandles() => false;

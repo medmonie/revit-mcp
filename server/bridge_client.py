@@ -79,7 +79,7 @@ def selected() -> Path | None:
 
 
 NOT_REACHABLE = ("Revit is not reachable. Start Revit (2024 or 2027) with the RevitMcpBridge add-in and open a model "
-                 "(Add-Ins tab > Claude MCP > MCP Status confirms it is loaded), then try again.")
+                 "(Add-Ins tab > MCP Bridge > MCP Status confirms it is loaded), then try again.")
 
 
 def _read(path: Path) -> Connection:
@@ -269,6 +269,22 @@ def _seen(pid: int, document_id: str | None, title: str | None = None) -> tuple[
         return before
 
 
+# Reads that hold Revit's main thread for long and stop when the add-in's 'cancel' arrives.
+CANCELLABLE = {"batch_read"}
+
+
+def _send_cancel(target: Connection, of: str) -> None:
+    """Tell the add-in to stop a long read. Answered off Revit's main thread; best effort, never raises."""
+    request = {"id": uuid.uuid4().hex, "token": target.token, "method": "cancel", "params": {"of": of}}
+    try:
+        with socket.create_connection(("127.0.0.1", target.port), timeout=3) as sock:
+            sock.settimeout(3)
+            sock.sendall((json.dumps(request) + "\n").encode("utf-8"))
+            sock.recv(65536)
+    except OSError:
+        pass
+
+
 def call(method: str, params: dict[str, Any] | None = None, timeout: float = READ_TIMEOUT,
          connection: Path | Connection | None = None, report_unread: bool = False) -> Any:
     """report_unread: keep the add-in's list of request keys its handler never read, as result['unreadParams']."""
@@ -338,6 +354,8 @@ def _call(method: str, params: dict[str, Any] | None, timeout: float, connection
                 # worker thread and socket are released here instead of being held until Revit replies (batch_read: up to
                 # 55 min). A write keeps waiting, so the journal records what Revit did with it.
                 if not edit and ended():
+                    if method in CANCELLABLE:
+                        _send_cancel(target, method)   # free Revit's main thread too, not only this worker
                     raise RuntimeError("The MCP request ended while waiting for Revit.")
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
@@ -359,7 +377,7 @@ def _call(method: str, params: dict[str, Any] | None, timeout: float, connection
                               "permission dialog or a running command.") from None
     except OSError as exc:
         raise transport_error(f"Could not reach Revit on port {target.port} ({exc}). Revit may have been closed; if another "
-                              "Revit is open, press Add-Ins > Claude MCP > MCP Status in it, or use select_revit.") from None
+                              "Revit is open, press Add-Ins > MCP Bridge > MCP Status in it, or use select_revit.") from None
 
     if not line:
         raise transport_error("Revit closed the connection without a reply.")

@@ -101,7 +101,7 @@ internal static class FamilyOps
                 {
                     fdoc = doc.EditFamily(fam);
                     Change done;
-                    using (var t = new Transaction(fdoc, "Claude: " + what))
+                    using (var t = new Transaction(fdoc, "MCP: " + what))
                     {
                         stage = "start the family transaction";
                         fc.Start(t);

@@ -872,6 +872,27 @@ def bridge_regressions() -> None:
           "model title kept, discard close reports unread keys")
 
 
+async def cancel_reaches_revit(bridge_file: Path) -> None:
+    """0.44.0 (audit M7): when a batch_read call ends early, the server tells the add-in to stop it (cancel)."""
+    import threading
+    import request_lifetime
+    signal = threading.Event()
+    token = request_lifetime.cancelled.set(signal)
+    threading.Timer(1.0, signal.set).start()
+    started = time.monotonic()
+    try:
+        bridge_client.call("batch_read", {"seconds": 20}, connection=bridge_file, timeout=60)
+        raise AssertionError("batch_read should have stopped when its request ended")
+    except RuntimeError as exc:
+        assert "ended while waiting" in str(exc), exc
+    finally:
+        request_lifetime.cancelled.reset(token)
+    assert time.monotonic() - started < 5, "the server kept waiting after the request ended"
+    state = bridge_client.call("fake_state", connection=bridge_file)
+    assert state.get("cancels", 0) >= 1, state
+    print("cancel reaches revit ok: an ended batch_read sends cancel to the add-in")
+
+
 def two_revits() -> None:
     """Two Revit sessions open: reads go to the default one with a warning, edits need select_revit, and a crashed
     default (stale files) or a closed second Revit never leaves Claude without the one still open."""
@@ -961,6 +982,7 @@ if __name__ == "__main__":
     bbs_regression()
     client_config_regression()
     bridge_regressions()
+    with_fake(cancel_reaches_revit)
     with_fake(audit_fixes)
     with_fake(single_tool)
     with_fake(lenient_full)

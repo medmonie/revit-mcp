@@ -44,7 +44,7 @@ These come from Mohamed and override any convenience. Read them before the first
    dry runs only. A real run is allowed only for rebar, and it is deleted straight after. Never save it.
 4. **Build and test every change yourself** on the laptop: compile check, package build, install, then a live test in
    Revit. Report results, not plans. Fix what fails, rebuild and retest before reporting.
-5. **Revit's edit permission dialog** ("Claude - allow editing in Revit?") is Mohamed's approval. Never click it. Trigger
+5. **Revit's edit permission dialog** ("MCP - allow editing in Revit?", "Claude - allow editing in Revit?" before 0.44.0) is Mohamed's approval. Never click it. Trigger
    it, ask him to click Yes, then confirm with `get_edit_permission`.
 6. **Unsigned add-in prompt** after each rebuild: choose **Load Once** (no stored setting changes) unless Mohamed says
    otherwise.

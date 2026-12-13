@@ -183,7 +183,7 @@ internal static class DocumentActions
     {
         var doc = rc.Target ?? throw new ArgumentException("Give document_id (from list_documents) of the model to close.");
         if (OwnedSource(doc) == null)
-            throw new InvalidOperationException($"'{doc.Title}' was not opened by Claude: close it in Revit yourself (it may hold unsaved work).");
+            throw new InvalidOperationException($"'{doc.Title}' was not opened through the MCP bridge: close it in Revit yourself (it may hold unsaved work).");
         if (doc.Equals(rc.App.ActiveUIDocument?.Document))
             throw new InvalidOperationException($"'{doc.Title}' is the active model and Revit cannot close the active model from an add-in. Activate another model first, or close it in Revit (without saving).");
         string title = doc.Title;
@@ -240,7 +240,7 @@ internal static class DocumentActions
     // ---------------------------------------------------------------- reads over several models
 
     private static readonly HashSet<string> NotBatchable = new HashSet<string>(StringComparer.Ordinal)
-    { "ping", "list_documents", "model_files", "model_open", "model_new", "model_close", "batch_read", "get_selection", "show_elements", "list_actions", "help", "get_edit_permission", "get_operation_status", "describe_api", "pick", "watch_start", "watch_changes", "watch_stop", "preview_show", "preview_clear", "revit_addins" };
+    { "ping", "list_documents", "model_files", "model_open", "model_new", "model_close", "batch_read", "get_selection", "show_elements", "list_actions", "help", "get_edit_permission", "get_operation_status", "cancel", "describe_api", "pick", "watch_start", "watch_changes", "watch_stop", "preview_show", "preview_clear", "revit_addins" };
 
     public static object BatchRead(Rc rc, Obj p)
     {
@@ -260,6 +260,9 @@ internal static class DocumentActions
         int max = Int(p, "max_files", 20, 1, 200);
         double maxSeconds = Dbl(p, "max_seconds") ?? 600;
         if (maxSeconds <= 0) throw new ArgumentException("max_seconds must be positive.");
+        maxSeconds = Math.Min(maxSeconds, 3600);   // Revit's main thread is held for the whole run: cap it here as well
+        long cancelMark = Cancellation.Current;   // a 'cancel' request after this point stops the run between files
+        bool cancelled = false;
         var files = Files(p, 5000);
         int start = 0;
         if (Str(p, "resume_after") is string after)
@@ -282,6 +285,7 @@ internal static class DocumentActions
         foreach (var path in files.Skip(start).Take(max))
         {
             if (last != null && sw.Elapsed.TotalSeconds > maxSeconds) break;
+            if (Cancellation.Current != cancelMark) { cancelled = true; break; }
             var one = Stopwatch.StartNew();
             Document doc = null; bool reused = false;
             try
@@ -299,6 +303,7 @@ internal static class DocumentActions
                     bool allOk = true;
                     foreach (var st in steps)
                     {
+                        if (Cancellation.Current != cancelMark) { cancelled = true; allOk = false; break; }
                         string key = each.ContainsKey(st.action) ? $"{st.action} ({each.Count + 1})" : st.action;
                         try { each[key] = Registry.RunRead(st.action, sub, StepArgs(st.args)); }
                         catch (Exception ex) { each[key] = new { error = ex.Message }; allOk = false; }
@@ -329,12 +334,27 @@ internal static class DocumentActions
         }
         int done = start + results.Count;
         bool complete = done >= files.Count;
-        Audit.Write("batch_read", new { action, files = results.Count, seconds = sw.Elapsed.TotalSeconds });
+        Audit.Write("batch_read", new { action, files = results.Count, seconds = sw.Elapsed.TotalSeconds, cancelled });
         return new
         {
-            action, files = files.Count, read = results.Count, failed, closeErrors, complete,
+            action, files = files.Count, read = results.Count, failed, closeErrors, complete, cancelled,
             resumeAfter = complete ? null : last, seconds = Math.Round(sw.Elapsed.TotalSeconds, 1), results,
             note = "Each file is opened in the background (workshared files detached), read, and closed without saving; models already open are read as they are.",
         };
+    }
+}
+
+/// <summary>A 'cancel' request (answered off Revit's main thread) moves this mark; a long read running on the main thread
+/// notes the mark when it starts and stops at its next check when it has moved. Only batch_read checks it.</summary>
+internal static class Cancellation
+{
+    private static long _mark;
+    public static long Current => Interlocked.Read(ref _mark);
+    public static object Request(Rc rc, Obj p)
+    {
+        Interlocked.Increment(ref _mark);
+        try { Audit.Write("cancel", new { of = Str(p, "of") }); } catch { /* logging only */ }
+        return new { cancelRequested = true, of = Str(p, "of"),
+                     note = "A running batch_read stops after the file it is reading. Other reads finish on their own; edits are never interrupted." };
     }
 }

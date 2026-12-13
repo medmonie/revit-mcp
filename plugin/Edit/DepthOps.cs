@@ -251,7 +251,7 @@ internal static class DepthOps
         if (name != null)
             c.Defer(() =>
             {
-                using (var t = new Transaction(doc, "Claude: assembly name"))
+                using (var t = new Transaction(doc, "MCP: assembly name"))
                 {
                     t.Start();
                     a.AssemblyTypeName = name;

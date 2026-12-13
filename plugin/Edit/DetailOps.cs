@@ -79,7 +79,7 @@ internal static class DetailOps
         var view = ViewDrafting.Create(doc, vft.Id);
         if (Str(p, "name") is string name) view.Name = name;
         view.Scale = Int(p, "scale", 20, 1, 24000);
-        return new { id = view.Id.Value, name = view.Name, scale = view.Scale };
+        return new { id = view.Id.Value, name = view.Name, scale = view.Scale, template = TemplatePlaneOps.ApplyTypeDefault(view) };
     }
 
     private static object DetailLinesCreate(EditContext c, Obj p)
@@ -219,7 +219,7 @@ internal static class DetailOps
         var callout = ViewSection.CreateCallout(doc, parent.Id, vft.Id, a, b);
         if (Str(p, "name") is string name) callout.Name = name;
         if (Has(p, "scale")) callout.Scale = Int(p, "scale", 20, 1, 24000);
-        return new { id = callout.Id.Value, name = callout.Name, parent = parent.Name, viewType = vft.Name };
+        return new { id = callout.Id.Value, name = callout.Name, parent = parent.Name, viewType = vft.Name, template = TemplatePlaneOps.ApplyTypeDefault(callout) };
     }
 
     private static object ViewDuplicate(EditContext c, Obj p)
@@ -248,8 +248,16 @@ internal static class DetailOps
 
     private static object ViewSet(EditContext c, Obj p)
     {
-        var doc = c.Doc;
-        var view = Find.ViewOf(doc, NeedRef(p, "view"));
+        var view = Find.ViewOf(c.Doc, NeedRef(p, "view"));
+        var changed = ApplyViewSettings(c.Doc, view, p);
+        if (changed.Count == 0) throw new ArgumentException("Nothing to change: give name, scale, detail_level, discipline, scope_box, crop, crop_active, crop_visible or view_range.");
+        return new { view = view.Name, changed };
+    }
+
+    /// <summary>The settings view_set and view_template_set share: name, scale, detail level, discipline, crop, scope box,
+    /// view range. A view template takes the same calls as a view of its type.</summary>
+    internal static List<string> ApplyViewSettings(Document doc, View view, Obj p)
+    {
         var changed = new List<string>();
         if (Str(p, "name") is string name) { view.Name = name; changed.Add("name"); }
         if (Has(p, "scale")) { view.Scale = Int(p, "scale", 100, 1, 24000); changed.Add("scale"); }
@@ -315,8 +323,7 @@ internal static class DetailOps
             }
             changed.Add("view_range");
         }
-        if (changed.Count == 0) throw new ArgumentException("Nothing to change: give name, scale, detail_level, discipline, scope_box, crop, crop_active, crop_visible or view_range.");
-        return new { view = view.Name, changed };
+        return changed;
     }
 
     // ---------------------------------------------------------------- copy from another model

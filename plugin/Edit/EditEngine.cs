@@ -19,6 +19,7 @@ internal static class EditEngine
         ModifyOps.Register(Ops);
         ViewOps.Register(Ops);
         DocOps.Register(Ops);
+        TemplatePlaneOps.Register(Ops);
         RebarOps.Register(Ops);
         ReinforcementOps.Register(Ops);
         ModelOps.Register(Ops);
@@ -121,7 +122,7 @@ internal static class EditEngine
         rc.Started?.Invoke();
         var failures = new FailureCollector();
         var ctx = new EditContext { App = rc.App, UiDoc = uidoc, Doc = doc, DryRun = dryRun, Failures = failures };
-        string title = "Claude: " + (summary.Length > 60 ? summary.Substring(0, 57) + "..." : summary);
+        string title = "MCP: " + (summary.Length > 60 ? summary.Substring(0, 57) + "..." : summary);
         bool tracePreview = dryRun && names.Any(n => n == "parameter_add" || n == "phase_set" || n == "standards_copy" || n == "purge");
 
         // A dry run on a model that is not workshared commits inside a transaction group that is then rolled back:

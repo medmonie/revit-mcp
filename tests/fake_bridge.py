@@ -12,6 +12,7 @@ import json
 import os
 import secrets
 import socketserver
+import time
 import sys
 from pathlib import Path
 
@@ -40,6 +41,18 @@ def permission() -> dict:
 
 def handle(method: str, params: dict):
     global DOCUMENT_ID
+    if method == "cancel":        # answered at once, like the add-in (off Revit's main thread)
+        STATE["cancels"] = STATE.get("cancels", 0) + 1
+        return {"cancelRequested": True, "of": params.get("of")}
+    if method == "batch_read":    # a long read: stops when a cancel arrives, like the add-in, or after 'seconds'
+        start, seen = time.monotonic(), STATE.get("cancels", 0)
+        while time.monotonic() - start < params.get("seconds", 20):
+            if STATE.get("cancels", 0) != seen:
+                return {"cancelled": True, "read": 0}
+            time.sleep(0.05)
+        return {"cancelled": False, "read": 0}
+    if method == "fake_state":
+        return dict(STATE)
     if method == "fake_switch":   # test hook: the user activates another model
         DOCUMENT_ID, STATE["model"] = params["document_id"], params["model"]
         return {"documentId": DOCUMENT_ID}

@@ -190,9 +190,9 @@ internal static class ArchExtraOps
         c.Defer(() =>
         {
             var fc = new FailureCollector();
-            using var scope = new SketchEditScope(doc, "Claude MCP: sketch edit");
+            using var scope = new SketchEditScope(doc, "MCP: sketch edit");
             scope.Start(sketchId);
-            using (var t = new Transaction(doc, "Claude MCP: new sketch"))
+            using (var t = new Transaction(doc, "MCP: new sketch"))
             {
                 t.Start();
                 var sk = (Sketch)doc.GetElement(sketchId);

@@ -61,7 +61,8 @@ internal static class ArchBuildOps
         var level = Find.NeedLevel(doc, p);
         var plan = ViewPlan.CreateAreaPlan(doc, scheme.Id, level.Id);
         if (Has(p, "name")) plan.Name = NeedStr(p, "name");
-        return new { id = plan.Id.Value, name = plan.Name, scheme = scheme.Name, level = level.Name, grossBuildingArea = scheme.IsGrossBuildingArea };
+        string template = TemplatePlaneOps.ApplyTypeDefault(plan);
+        return new { id = plan.Id.Value, name = plan.Name, template, scheme = scheme.Name, level = level.Name, grossBuildingArea = scheme.IsGrossBuildingArea };
     }
 
     /// <summary>
@@ -389,10 +390,10 @@ internal static class ArchBuildOps
         {
             var fc = new FailureCollector();
             ElementId stairsId;
-            using (var scope = new StairsEditScope(doc, "Claude: stairs_create"))
+            using (var scope = new StairsEditScope(doc, "MCP: stairs_create"))
             {
                 stairsId = scope.Start(baseLevel.Id, topLevel.Id);
-                using (var t = new Transaction(doc, "Claude: stairs runs"))
+                using (var t = new Transaction(doc, "MCP: stairs runs"))
                 {
                     t.Start();
                     var stairs = (Stairs)doc.GetElement(stairsId);
@@ -423,7 +424,7 @@ internal static class ArchBuildOps
             result["revitWarnings"] = fc.Warnings;
             // Revit may add its default railings with the stairs: those take the type given; otherwise railings are added
             if (railing != null)
-                using (var t = new Transaction(doc, "Claude: stairs railings"))
+                using (var t = new Transaction(doc, "MCP: stairs railings"))
                 {
                     t.Start();
                     var have = made.GetAssociatedRailings();

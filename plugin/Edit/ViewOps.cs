@@ -33,20 +33,22 @@ internal static class ViewOps
         var family = kind == "structural" ? ViewFamily.StructuralPlan : kind == "ceiling" ? ViewFamily.CeilingPlan : ViewFamily.FloorPlan;
         var plan = ViewPlan.Create(doc, FamilyType(doc, family).Id, level.Id);
         Name(plan, name);
+        TemplatePlaneOps.ApplyTypeDefault(plan);
         return plan;
     }
 
     private static object PlanCreate(EditContext c, Obj p)
     {
         var plan = CreatePlan(c.Doc, Find.NeedLevel(c.Doc, p), Choice(p, "kind", "structural", "structural", "floor", "ceiling"), Str(p, "name"));
-        return new { id = plan.Id.Value, name = plan.Name, type = plan.ViewType.ToString() };
+        return new { id = plan.Id.Value, name = plan.Name, type = plan.ViewType.ToString(),
+                     template = plan.ViewTemplateId != ElementId.InvalidElementId ? c.Doc.GetElement(plan.ViewTemplateId)?.Name : null };
     }
 
     private static object View3dCreate(EditContext c, Obj p)
     {
         var view = View3D.CreateIsometric(c.Doc, FamilyType(c.Doc, ViewFamily.ThreeDimensional).Id);
         Name(view, Str(p, "name"));
-        return new { id = view.Id.Value, name = view.Name };
+        return new { id = view.Id.Value, name = view.Name, template = TemplatePlaneOps.ApplyTypeDefault(view) };
     }
 
     /// <summary>Lowest and highest level elevation in the model (feet), for default view heights.</summary>
@@ -134,9 +136,10 @@ internal static class ViewOps
         var view = ViewSection.CreateSection(doc, FamilyType(doc, ViewFamily.Section).Id, sectionBox);
         Name(view, Str(p, "name"));
         if (Has(p, "scale")) view.Scale = Int(p, "scale", 100, 1, 10000);
+        string template = TemplatePlaneOps.ApplyTypeDefault(view);
         return new
         {
-            id = view.Id.Value, name = view.Name, looking = Compass(viewDir.Negate()),
+            id = view.Id.Value, name = view.Name, template, looking = Compass(viewDir.Negate()),
             length = U.Out(a.DistanceTo(b)), depth = U.Out(depth), bottom = U.Out(bottom), top = U.Out(top),
         };
     }
@@ -165,7 +168,7 @@ internal static class ViewOps
             string looking = Compass(view.ViewDirection.Negate());
             if (!wanted.Contains(looking)) { doc.Delete(view.Id); continue; }
             if (prefix != null) Name(view, prefix + " - " + char.ToUpperInvariant(looking[0]) + looking.Substring(1));
-            made.Add(new { id = view.Id.Value, name = view.Name, looking });
+            made.Add(new { id = view.Id.Value, name = view.Name, looking, template = TemplatePlaneOps.ApplyTypeDefault(view) });
         }
         return new { markerId = marker.Id.Value, plan = plan.Name, created = made.Count, views = made };
     }

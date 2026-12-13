@@ -1,6 +1,6 @@
 # Revit MCP bridge
 
-**Version 0.43 · Autodesk Revit 2027 and 2024 · Windows**
+**Version 0.44 · Autodesk Revit 2027 and 2024 · Windows**
 
 Lets Claude work in the model that is open in Revit on this computer: read it, measure it, check it, and, after you allow
 it once per Revit session, build and fix it. One tool covers modelling, editing, quantity surveying, model QA, CAD to
@@ -60,8 +60,8 @@ the package includes the MCP server as one exe, so no Python, no .NET SDK and no
      lists every file it changed (or why it could not) in the window and in `install_result.txt`.
 3. Start Claude Desktop again.
 4. Start Revit. The first time it asks whether to load the unsigned add-in: choose **Always Load**. A panel
-   **Claude MCP** appears on the **Add-Ins** tab.
-5. Open a model and ask: *"Ping Revit and tell me which model is open."* The answer shows the add-in version (0.43.3),
+   **MCP Bridge** appears on the **Add-Ins** tab.
+5. Open a model and ask: *"Ping Revit and tell me which model is open."* The answer shows the add-in version (0.44.0),
    the Revit version, and the active model's `documentId`.
 
 **ChatGPT desktop app.** It shares Codex's settings file (`~/.codex/config.toml`), so the `revit` entry that
@@ -143,7 +143,7 @@ You are asked once in each program, and never per edit.
 |---|---|---|
 | Claude | Allow the tool `revit` | Once ("always allow") |
 | Revit | "Allow Claude to edit models in this session?" | Once per Revit session, at the first edit |
-| Revit | "Claude - change the central model?" | Every `sync_with_central` and every `relinquish` |
+| Revit | "MCP - change the central model?" | Every `sync_with_central` and every `relinquish` |
 
 - **Reading never asks anything** in Revit.
 - After **Yes**, no later edit asks again, in any open model, until Revit is closed.
@@ -153,7 +153,7 @@ You are asked once in each program, and never per edit.
   be undone, so the session permission is not enough: Revit shows its own Yes / No dialog for that one action. The first
   call returns "not granted"; after **Yes** the same request, sent again within 5 minutes, runs once.
 
-Buttons on **Add-Ins > Claude MCP**:
+Buttons on **Add-Ins > MCP Bridge**:
 
 | Button | Effect |
 |---|---|
@@ -368,6 +368,8 @@ a placed sample and reshapes it, `legend_create` duplicates an existing legend a
 | "Filter 'Steel members' (Structural Material contains ST) in red on all structural plans." | `filter_create`, `filter_apply` (views or a view template) |
 | "Halftone the walls, hide the CAD link." | `graphics_override` (categories / ids; hide, reset) |
 | "Make a template from the FF plan and apply it to all floor plans." | `view_template_create`, `view_template_apply` |
+| "Make new structural plans use 'STR - GA Plan', and stop it controlling the view range." | `view_template_default`, `view_template_set` |
+| "Add reference planes 1500 mm either side of grid C and set the work plane of Level 2 to the north one." | `reference_planes_create`, `work_plane_set` |
 | "Dimension the columns on grid line E in the FF plan, both ways." | `dimension_elements` (outer faces plus grids, chain beyond the elements) |
 | "Spot levels on the slabs and footings." | `spot_elevation` (top face) |
 | "Revision 'IFC issue' on sheets S-201 to S-205, cloud around this area." | `revision_create`, `revision_cloud_create` |
@@ -497,7 +499,7 @@ geometry; cover is to the outer face of the outermost bar. Review the bars in a 
 
 ## 5. Feature reference
 
-One tool, `revit(action, params)`: 91 read actions, 10 server actions, 4 worksharing actions and 234 edit operations inside the single `edit`
+One tool, `revit(action, params)`: 94 read actions, 10 server actions, 4 worksharing actions and 240 edit operations inside the single `edit`
 action. Parameters for every one: [docs/ACTIONS.md](docs/ACTIONS.md).
 
 ### 5.1 Read actions (never change the model)
@@ -600,7 +602,8 @@ action. Parameters for every one: [docs/ACTIONS.md](docs/ACTIONS.md).
 | | `family_place` | Any family at points: level-based, wall-based in a host wall, face-based on a host face |
 | Modelling | `slab_shape`, `beam_system_create`, `brace_create` | Slab shape points; beam systems at a spacing; braces between 3D points |
 | Documentation | `filter_create`, `filter_apply`, `color_by_parameter`, `graphics_override` | View filters and overrides; colour by parameter with a legend; hide / halftone |
-| | `view_template_create`, `view_template_apply` | View templates |
+| | `view_template_create`, `view_template_apply`, `view_template_set`, `view_template_duplicate`, `view_template_default` | View templates: create from a view, apply by name / view type / level, change settings, hidden categories and the properties a template controls, copy, set the default for new views of a type; `view_template_info` reads them |
+| | `reference_planes_create`, `reference_plane_set`, `work_plane_set` | Reference planes: several at once or parallel to a grid / plane at offsets, rename / move / flip, a view's work plane; `list_reference_planes` reads them |
 | | `dimension_elements`, `spot_elevation` | Chain dimensions through element faces and grids; spot elevations on top faces |
 | | `revision_create`, `revision_cloud_create`, `sheet_layout` | Revisions on sheets, clouds; several views and schedules on one sheet |
 | | `register_schedule_create`, `sheet_placeholder_create`, `sheet_placeholder_convert`, `revision_numbering_create` | Drawing registers (sheet / view lists, keynote legend, note block; revision schedule in a title block family); placeholder sheets; revision sequences |
@@ -750,7 +753,7 @@ Also good to know:
 
 | Symptom | Cause and fix |
 |---|---|
-| "Revit is not reachable" | Revit is not running, or the add-in did not load. Look for **Add-Ins > Claude MCP**. If it is missing, check `%APPDATA%\Autodesk\Revit\Addins\<year>\RevitMcpBridge.addin` and restart Revit; answer the load question with *Always Load*. |
+| "Revit is not reachable" | Revit is not running, or the add-in did not load. Look for **Add-Ins > MCP Bridge**. If it is missing, check `%APPDATA%\Autodesk\Revit\Addins\<year>\RevitMcpBridge.addin` and restart Revit; answer the load question with *Always Load*. |
 | "Could not reach Revit on port ..." | That Revit was closed, or is frozen. With another Revit open, ask "use the other Revit" (`select_revit`) or press **MCP Status** in it. |
 | "2 Revit sessions are open ... Edits are refused" | Several Revits are open. Ask Claude to list them and use the one with your model (`select_revit`). |
 | "No model is open in Revit" | Open a project. |

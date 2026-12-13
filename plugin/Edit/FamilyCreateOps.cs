@@ -136,7 +136,7 @@ internal static class FamilyCreateOps
                     }
                     nestedFams.Add(nf ?? throw new InvalidOperationException($"nested family '{spec}' did not load"));
                 }
-                using (var t = new Transaction(fdoc, "Claude: build family"))
+                using (var t = new Transaction(fdoc, "MCP: build family"))
                 {
                     fc.Start(t);
                     stage = "category";
@@ -466,7 +466,7 @@ internal static class FamilyCreateOps
                 foreach (FamilyType ft in fm.Types)
                 {
                     var issues = new List<string>();
-                    using (var t = new Transaction(fdoc, "Claude: flex " + ft.Name))
+                    using (var t = new Transaction(fdoc, "MCP: flex " + ft.Name))
                     {
                         var ffc = new FailureCollector(); ffc.Start(t);
                         fm.CurrentType = ft;
@@ -498,7 +498,7 @@ internal static class FamilyCreateOps
                 made["flex"] = flex;
                 made["lockedAlignments"] = locked.Count;
                 if (fm.Types.Size > 0)
-                    using (var t = new Transaction(fdoc, "Claude: first type")) { t.Start(); fm.CurrentType = fm.Types.Cast<FamilyType>().First(); t.Commit(); }
+                    using (var t = new Transaction(fdoc, "MCP: first type")) { t.Start(); fm.CurrentType = fm.Types.Cast<FamilyType>().First(); t.Commit(); }
 
                 stage = "save the family";
                 Directory.CreateDirectory(folder);

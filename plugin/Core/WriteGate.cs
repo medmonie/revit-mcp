@@ -27,7 +27,7 @@ internal static class WriteGate
         grantedUtc = _granted ? _grantedUtc : (DateTime?)null,
         grantedBy = _granted ? _grantedBy : null,
         scope = "this Revit session, all open models; ends when Revit closes or 'Stop Editing' is pressed",
-        howToGrant = "answer Yes to the one-time dialog on the first edit, or press Add-Ins > Claude MCP > Allow Editing in Revit",
+        howToGrant = "answer Yes to the one-time dialog on the first edit, or press Add-Ins > MCP Bridge > Allow Editing in Revit",
         auditLog = Audit.FilePath,
         audit = Audit.Health,
     };
@@ -59,7 +59,7 @@ internal static class WriteGate
         if (_granted) return null;
         if (_asking) return "The permission dialog is open in Revit. Answer it there; after Yes, send the edit again (as a new request).";
         if (DateTime.UtcNow - _declinedUtc < DeclineCooldown)
-            return "Editing was declined in Revit a moment ago. Ask the user before trying again (they can also press Add-Ins > Claude MCP > Allow Editing).";
+            return "Editing was declined in Revit a moment ago. Ask the user before trying again (they can also press Add-Ins > MCP Bridge > Allow Editing).";
 
         _asking = true;
         string title = doc.Title;
@@ -72,7 +72,7 @@ internal static class WriteGate
             }, () => _asking = false);
         }
         catch { _asking = false; throw; }
-        return "Revit is now asking the user to allow editing (dialog 'Claude - allow editing in Revit?'). Nothing was changed. " +
+        return "Revit is now asking the user to allow editing (dialog 'MCP - allow editing in Revit?'). Nothing was changed. " +
                "Ask the user to click Yes there, check with get_edit_permission, then send the edit again (as a new request: no operation_id, or a new one).";
     }
 
@@ -105,15 +105,15 @@ internal static class WriteGate
             }, () => _asking = false);
         }
         catch { _asking = false; throw; }
-        return "Revit is now asking the user to approve this change to the central model (dialog 'Claude - change the central model?'). " +
+        return "Revit is now asking the user to approve this change to the central model (dialog 'MCP - change the central model?'). " +
                "Nothing was changed. Ask the user to click Yes there, then send the same request again within 5 minutes (as a new request: no operation_id, or a new one).";
     }
 
     private static void AskCentral(string model, string action, string options, string wanted)
     {
-        var dialog = new TaskDialog("Claude - change the central model?")
+        var dialog = new TaskDialog("MCP - change the central model?")
         {
-            MainInstruction = "Claude is asking to " + action + " (model " + model + ").",
+            MainInstruction = "The AI assistant is asking to " + action + " (model " + model + ").",
             MainContent =
                 (options.Length == 0 ? "" : options + "\n\n") +
                 "This reaches the central model that other people work in and cannot be undone.\n\n" +
@@ -138,14 +138,14 @@ internal static class WriteGate
     private static void Ask(string model, string firstRequestSummary)
     {
         if (_granted) return;
-        var dialog = new TaskDialog("Claude - allow editing in Revit?")
+        var dialog = new TaskDialog("MCP - allow editing in Revit?")
         {
-            MainInstruction = "Claude is asking to EDIT models in this Revit session.",
+            MainInstruction = "The AI assistant is asking to EDIT models in this Revit session.",
             MainContent =
                 "First request (model " + model + "):\n" + firstRequestSummary + "\n\n" +
                 "Yes = allow edits until Revit is closed. You will not be asked again.\n" +
                 "No = nothing is changed.\n\n" +
-                "Every edit is one undo step and is written to the audit log. Press Add-Ins > Claude MCP > Stop Editing at any time.",
+                "Every edit is one undo step and is written to the audit log. Press Add-Ins > MCP Bridge > Stop Editing at any time.",
             CommonButtons = TaskDialogCommonButtons.Yes | TaskDialogCommonButtons.No,
             DefaultButton = TaskDialogResult.No,
         };

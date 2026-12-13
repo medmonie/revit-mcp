@@ -4,7 +4,8 @@ namespace RevitMcpBridge;
 
 /// <summary>
 /// Operation IDs are unique within one Revit process. Old results expire, but their IDs stay reserved so a replay can
-/// never edit twice. At capacity new IDs are refused for the rest of this process.
+/// never edit twice. At capacity, ids whose result expired more than a day ago are released; if none can be, new IDs are
+/// refused for the rest of this process.
 /// </summary>
 internal static class EditReceipts
 {
@@ -13,6 +14,7 @@ internal static class EditReceipts
         public string Id, Digest, State, Error;   // State: queued, running, completed, not_applied, failed, outcome_unknown, result_expired
         public object Result;
         public bool Retained;                     // in the Completed queue
+        public DateTime FinishedUtc = DateTime.MaxValue;
     }
 
     private const int RetainedResults = 128;
@@ -97,6 +99,7 @@ internal static class EditReceipts
             }
             else
             {
+                if (ById.Count >= MaxReservedIds) EvictOld();
                 if (ById.Count >= MaxReservedIds)
                     throw new InvalidOperationException("The session receipt limit was reached. Restart Revit before submitting new edit IDs.");
                 receipt = new Receipt { Id = id, Digest = digest, State = "queued" };
@@ -125,10 +128,22 @@ internal static class EditReceipts
         }
     }
 
+    /// <summary>At the id limit, forget ids whose result expired (or that never ran) more than a day ago: a replay of
+    /// such an old request is not a realistic retry, and keeping every id stopped all edits after 65,536 of them in one
+    /// Revit session. Ids whose outcome is unknown are kept. Called with Sync held.</summary>
+    private static void EvictOld()
+    {
+        var cutoff = DateTime.UtcNow.AddDays(-1);
+        foreach (var old in ById.Values.Where(r => !r.Retained && r.FinishedUtc < cutoff &&
+                                                   (r.State == "result_expired" || Rerunnable(r.State))).Select(r => r.Id).ToList())
+            ById.Remove(old);
+    }
+
     private static void Finish(Receipt receipt, string state, object result, string error)
     {
         lock (Sync)
         {
+            receipt.FinishedUtc = DateTime.UtcNow;
             receipt.State = state;
             receipt.Result = result;
             receipt.Error = error;

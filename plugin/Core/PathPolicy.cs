@@ -54,7 +54,7 @@ internal static class PathPolicy
             }
             return fullPath;
         }
-        throw new ArgumentException($"'{argument}' is outside the folders Claude may use on this PC. Allowed: " +
+        throw new ArgumentException($"'{argument}' is outside the folders the MCP bridge may use on this PC. Allowed: " +
             string.Join("; ", roots.Select(r => r.TrimEnd(IOPath.DirectorySeparatorChar))) +
             $". To allow another folder, add it to {FilePath}.");
     }

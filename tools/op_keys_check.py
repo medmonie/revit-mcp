@@ -29,6 +29,8 @@ ACCEPTED = {
     "analytical_member_create": {"beam"},       # Role(p, "beam", ...): the default role
     "demand_factor_set": {"constant"},          # a value of 'rule'
     "grid_create": {"grid_create"},             # U.Curve(p, "grid_create", ...): the label used in error messages
+    # Read by the settings code view_set shares; not offered for templates (no crop region or scope box), so the server refuses them.
+    "view_template_set": {"crop", "crop_active", "crop_visible", "scope_box"},
 }
 
 MODIFIERS = r"(?:public|private|internal|protected)\s+(?:static\s+)?(?:[\w<>\[\],\.\? \(\)]+?)\s+"

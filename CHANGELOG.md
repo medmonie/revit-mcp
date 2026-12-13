@@ -5,6 +5,46 @@
 
 
 
+## 0.44.0 - 2026-12-13
+
+View templates and reference planes, beyond create / apply.
+- view_template_set: change a template's settings (name, scale, detail level, discipline, plan view range), visual style,
+  phase filter, categories hidden / shown, and which properties it controls (include / exclude by name, or all / none).
+- view_template_duplicate: copy a template under a new name. view_template_default: the template a view type gives its
+  new views (or 'none').
+  Views made through the bridge (view_plan_create, view_3d_create, section_create, elevation_create, callout_create,
+  drafting_view_create, area_plan_create) now get their view type's default template, as views made in Revit do (the
+  API leaves it out); the result names it. A template of another kind of view (a plan template for a section type) is
+  refused: Revit's own check accepts it.
+- view_template_set refuses crop and scope box settings (a template has none); list_reference_planes counts the work
+  planes lying on each plane.
+- Tested in Revit 2024 (tests/live_v044.py, scratch project): ALL CHECKS OK, 37 checks.
+- view_template_apply: pick views by view type, level and name as well as by name; only_without_template leaves views
+  that already have one. 'views' is now optional.
+- view_template_info (read): every template with its users and the view types defaulting to it; one template in full
+  (controlled / uncontrolled properties, hidden categories, filters with overrides, view range, users).
+- reference_planes_create: several planes at once, or parallel to a grid / reference plane at offsets; if_exists skip.
+  reference_plane_set: rename, move along the normal, set ends, flip. work_plane_set: a view's work plane from a
+  reference plane, level or grid.
+- list_reference_planes (read): name, ends, length, normal, vertical, work planes made from each.
+- view_set and view_template_set share one settings routine (no change for view_set).
+- graphics_override accepts a view template's name: category colours, line weights, halftone, transparency and hiding
+  go into the template (its error message already pointed there, but the template could not be found). Element ids on
+  a template are refused.
+- Cancel reaches Revit (audit M7): when a batch_read call is cancelled or times out, the server sends the add-in's new
+  'cancel' (answered off Revit's main thread) and the run stops after the current file, returning cancelled: true and
+  resumeAfter. max_seconds is also capped at 3600 inside the add-in. pick still waits for the user (Revit's pick
+  cannot be interrupted from the API).
+- MCP Status starts the bridge again if it had stopped (audit L8), instead of needing a Revit restart.
+- watch_start: recording stops by itself after 'minutes' (default 120, at most 1440) or at 20,000 changes; reading the
+  last changes of an ended watch removes it, so it no longer runs in every transaction (audit L13).
+- Edit receipts: at the 65,536-id limit, ids whose result expired (or never ran) more than a day ago are released
+  instead of refusing every edit until Revit restarts (audit L10).
+- Neutral names in Revit, now that Codex, ChatGPT, Gemini CLI and Antigravity connect too: the ribbon panel is 'MCP
+  Bridge' (was 'Claude MCP'); the dialogs are 'MCP - allow editing in Revit?' and 'MCP - change the central model?';
+  undo entries start 'MCP:'; colour filters default to the 'MCP - ' prefix (filters made earlier keep 'Claude - ').
+  The list_documents key openedByClaude is unchanged.
+
 ## 0.43.3 - 2026-12-08
 
 Gemini CLI and Google Antigravity as clients, and the fixes taken from Gemini's audit of 0.43.2 after checking each

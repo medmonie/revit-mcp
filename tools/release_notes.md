@@ -8,7 +8,7 @@
    (all its settings files, 6.x included), to Codex, and to Gemini CLI and Google Antigravity when they are installed.
    Your other servers and your own `revit` settings are kept; each settings file is backed up first.
 3. Start Claude Desktop, start Revit, choose **Always Load** when asked, open a model and ask
-   *"Ping Revit and tell me which model is open."* (it shows 0.43.3).
+   *"Ping Revit and tell me which model is open."* (it shows 0.44.0).
 
 ChatGPT desktop shares the Codex settings (`~/.codex/config.toml`), so it gets the `revit` server from the same install
 (tool timeout 3600 s, startup 30 s). Gemini CLI (`~/.gemini/settings.json`) and Antigravity

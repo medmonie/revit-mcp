@@ -91,7 +91,7 @@ internal static class LinkOps
             else
             {
                 // unlike Revit links, a CAD link reloads inside a transaction of its own
-                using (var tr = new Transaction(c.Doc, "Claude: reload CAD link"))
+                using (var tr = new Transaction(c.Doc, "MCP: reload CAD link"))
                 {
                     tr.Start();
                     r = path != null ? t.CadType.LoadFrom(path) : t.CadType.Reload();

@@ -25,11 +25,11 @@ public class App : IExternalApplication
         try
         {
             string dll = typeof(App).Assembly.Location;
-            var panel = application.CreateRibbonPanel("Claude MCP");   // on the Add-Ins tab
+            var panel = application.CreateRibbonPanel("MCP Bridge");   // on the Add-Ins tab
             Button(panel, dll, "McpStatus", "MCP\nStatus", typeof(StatusCommand),
-                "Shows the bridge state. With several Revit windows open, makes THIS one the one Claude talks to.");
+                "Shows the bridge state. With several Revit windows open, makes THIS one the one the AI assistant talks to.");
             Button(panel, dll, "McpAllow", "Allow\nEditing", typeof(AllowCommand),
-                "Allow Claude to edit for the rest of this Revit session without the one-time dialog.");
+                "Allow the AI assistant (Claude, Codex, Gemini ...) to edit for the rest of this Revit session without the one-time dialog.");
             Button(panel, dll, "McpRevoke", "Stop\nEditing", typeof(RevokeCommand),
                 "Withdraw the edit permission; the next edit request asks again. Reading keeps working.");
         }
@@ -57,8 +57,19 @@ public class StatusCommand : IExternalCommand
     public Result Execute(ExternalCommandData commandData, ref string message, ElementSet elements)
     {
         string note = "";
+        if (!BridgeServer.Running)
+        {
+            // The bridge stopped (its listener failed): start it again here instead of needing a Revit restart.
+            try
+            {
+                BridgeServer.Start(commandData.Application.Application.VersionNumber);
+                Audit.Write("bridge_restarted", new { by = "MCP Status button" });
+                note = "\n\nThe bridge had stopped and was started again.";
+            }
+            catch (Exception ex) { note = "\n\nThe bridge had stopped and could not be started again: " + ex.Message; }
+        }
         try { BridgeServer.WriteBridgeFile(); }
-        catch (Exception ex) { note = "\n\nCould not make this Revit the default for Claude: " + ex.Message; }
+        catch (Exception ex) { note = "\n\nCould not make this Revit the default for the AI assistant: " + ex.Message; }
         TaskDialog.Show("Revit MCP bridge", BridgeServer.Describe() + note);
         return Result.Succeeded;
     }
@@ -70,7 +81,7 @@ public class AllowCommand : IExternalCommand
     public Result Execute(ExternalCommandData commandData, ref string message, ElementSet elements)
     {
         WriteGate.Grant("Allow Editing button");
-        TaskDialog.Show("Revit MCP bridge", "Claude may now edit models in this Revit session.\nPress Stop Editing to switch it off.");
+        TaskDialog.Show("Revit MCP bridge", "The AI assistant may now edit models in this Revit session.\nPress Stop Editing to switch it off.");
         return Result.Succeeded;
     }
 }
@@ -81,7 +92,7 @@ public class RevokeCommand : IExternalCommand
     public Result Execute(ExternalCommandData commandData, ref string message, ElementSet elements)
     {
         WriteGate.Revoke("Stop Editing button");
-        TaskDialog.Show("Revit MCP bridge", "Editing by Claude is switched off. Reading still works.");
+        TaskDialog.Show("Revit MCP bridge", "Editing by the AI assistant is switched off. Reading still works.");
         return Result.Succeeded;
     }
 }

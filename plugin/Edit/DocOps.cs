@@ -261,7 +261,7 @@ internal static class DocOps
         var cats = Find.Cats(doc, p, "categories");
         if (cats.Count == 0) throw new ArgumentException("Give 'categories'.");
         string pname = NeedStr(p, "parameter");
-        string prefix = Str(p, "prefix") ?? "Claude - ";
+        string prefix = Str(p, "prefix") ?? "MCP - ";
         var colors = Has(p, "colors") ? Sub(p, "colors") : new Obj();
 
         // distinct values among the elements of those categories shown in the view
@@ -311,11 +311,14 @@ internal static class DocOps
     private static object GraphicsOverride(EditContext c, Obj p)
     {
         var doc = c.Doc;
-        var view = Find.ViewOrActive(doc, p);
+        // A view template is accepted by name too: its category overrides are what every view using it shows.
+        var view = Has(p, "view") ? ViewOrTemplate(doc, NeedRef(p, "view")) : Find.ViewOrActive(doc, p);
         NeedEditableGraphics(view);
         var ids = Ids(p, "ids", 20000, required: false);
         var cats = Has(p, "categories") ? Find.Cats(doc, p, "categories") : new List<BuiltInCategory>();
         if ((ids == null || ids.Count == 0) && cats.Count == 0) throw new ArgumentException("Give 'ids' or 'categories'.");
+        if (view.IsTemplate && ids != null && ids.Count > 0)
+            throw new ArgumentException($"'{view.Name}' is a view template: it holds category overrides, not element overrides. Give categories.");
         bool reset = Flag(p, "reset", false);
         var o = reset ? new OverrideGraphicSettings() : Overrides(doc, p);
         int elements = 0, categories = 0;
@@ -335,7 +338,7 @@ internal static class DocOps
             else view.SetCategoryOverrides(catId, o);
             categories++;
         }
-        return new { view = view.Name, elements, categories, reset };
+        return new { view = view.Name, template = view.IsTemplate, elements, categories, reset };
     }
 
     // ---------------------------------------------------------------- view templates
@@ -354,7 +357,24 @@ internal static class DocOps
     private static object ViewTemplateApply(EditContext c, Obj p)
     {
         var doc = c.Doc;
-        var views = StrList(p, "views", 2000).Select(v => Find.ViewOf(doc, v)).ToList();
+        // Which views: named ones, and / or every view of some view types, narrowed by level and name.
+        var views = StrList(p, "views", 2000, required: false).Select(v => Find.ViewOf(doc, v)).ToList();
+        if (Has(p, "view_types") || Has(p, "view_type") || Has(p, "name_contains") || Has(p, "level"))
+        {
+            var typeNames = StrList(p, "view_types", 50, required: false);
+            if (Ref(p, "view_type") is string vt) typeNames.Add(vt);
+            string contains = Str(p, "name_contains");
+            var level = Has(p, "level") ? Find.LevelOf(doc, NeedRef(p, "level")) : null;
+            var picked = new FilteredElementCollector(doc).OfClass(typeof(View)).Cast<View>()
+                .Where(v => !v.IsTemplate && !(v is ViewSheet) && v.ViewType != ViewType.ProjectBrowser && v.ViewType != ViewType.SystemBrowser && v.ViewType != ViewType.Internal)
+                .Where(v => typeNames.Count == 0 || typeNames.Any(t => string.Equals((doc.GetElement(v.GetTypeId()) as ViewFamilyType)?.Name, t.Trim(), StringComparison.OrdinalIgnoreCase)))
+                .Where(v => contains == null || v.Name.IndexOf(contains, StringComparison.OrdinalIgnoreCase) >= 0)
+                .Where(v => level == null || v.GenLevel?.Id == level.Id)
+                .ToList();
+            views.AddRange(picked.Where(v => views.All(x => x.Id != v.Id)));
+        }
+        if (views.Count == 0) throw new ArgumentException("No views: give views (names), or view_types / level / name_contains to pick them.");
+        if (Flag(p, "only_without_template", false)) views = views.Where(v => v.ViewTemplateId == ElementId.InvalidElementId).ToList();
         string tname = Str(p, "template");
         View template = null;
         if (tname != null && !tname.Equals("none", StringComparison.OrdinalIgnoreCase))

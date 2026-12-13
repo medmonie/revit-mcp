@@ -148,7 +148,7 @@ def ws(title, method, params=None, expect_error=False, contains=None):
         if method in CENTRAL and not expect_error:
             ASKED_FIRST.append((title, isinstance(res, dict) and res.get("permission") == "not granted"))
         if method in CENTRAL and not expect_error and isinstance(res, dict) and res.get("permission") == "not granted":
-            print(f"{method}: click Yes in Revit's dialog 'Claude - change the central model?' "
+            print(f"{method}: click Yes in Revit's dialog 'MCP - change the central model?' "
                   "(waiting up to 3 minutes) ...", flush=True)
             res = poll(method, params or {}, lambda r: not (isinstance(r, dict) and r.get("permission") == "not granted"))
     except Exception as exc:
@@ -178,7 +178,7 @@ else:
     print(f"----- note: the scan covered all {st.get('elementsScanned')} elements in {took:.1f} s (under the 5 s limit, so the cut-off did not apply)", flush=True)
 
 # a central-model action declined in Revit: nothing happens, and a resend is refused for a short while
-print("\n>>> NEXT DIALOG: 'Claude - change the central model?' for RELINQUISH. Please click **No** (waiting up to 3 minutes) ...", flush=True)
+print("\n>>> NEXT DIALOG: 'MCP - change the central model?' for RELINQUISH. Please click **No** (waiting up to 3 minutes) ...", flush=True)
 first = call("relinquish", {"what": "all", "confirm": True}, timeout=300)
 out("relinquish: first response (the question is shown in Revit)", first)
 check("first response asks, changes nothing", first.get("permission") == "not granted" and first.get("applied") is False, json.dumps(first)[:300])
@@ -189,7 +189,7 @@ check("after No: nothing applied, the resend is refused ('declined a moment ago'
       and "declined in Revit a moment ago" in str(declined.get("reason", "")), json.dumps(declined)[:300])
 print("waiting 35 s for the decline cool-down to pass ...", flush=True)
 time.sleep(35)
-print("\n>>> NEXT DIALOGS: three 'Claude - change the central model?' questions (relinquish, sync, sync). Please click **Yes** on each.", flush=True)
+print("\n>>> NEXT DIALOGS: three 'MCP - change the central model?' questions (relinquish, sync, sync). Please click **Yes** on each.", flush=True)
 cols = (read("columns", "get_elements", {"category": "columns", "limit": 3, "params": ["Comments"]}, show=False) or {}).get("elements", [])
 col = cols[0]["id"] if cols else None
 old_comment = (cols[0].get("params") or {}).get("Comments") if cols else None

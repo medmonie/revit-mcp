@@ -131,8 +131,11 @@ internal static class Registry
         Read("family_inspect", FamilyRead.FamilyInspect);
         Read("list_detailing", DetailRead.ListDetailing);
         Read("list_documentation", DetailRead.ListDocumentation);
+        Read("view_template_info", TemplatePlaneRead.ViewTemplateInfo);
+        Read("list_reference_planes", TemplatePlaneRead.ListReferencePlanes);
         Read("get_edit_permission", (rc, p) => WriteGate.Status());
         Read("get_operation_status", EditReceipts.Status, mainThread: false);
+        Read("cancel", Cancellation.Request, mainThread: false);
         Read("list_actions", ListActions);
         // MEP / HVAC (phase 18)
         Read("mep_flow", HvacRead.MepFlow);

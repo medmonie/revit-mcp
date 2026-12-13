@@ -39,6 +39,7 @@ internal static class BridgeServer
     private static DateTime _startedUtc;
 
     public static int Port => _listener?.LocalEndpoint is IPEndPoint ep ? ep.Port : 0;
+    public static bool Running => _listener != null;
 
     private static string BridgeFile => IOPath.Combine(BridgeInfo.DataFolder, "bridge.json");
 
@@ -195,9 +196,9 @@ internal static class BridgeServer
     public static string Describe() => _listener == null
         ? "Revit MCP bridge: not running."
         : $"Revit MCP bridge v{BridgeInfo.Version} (Revit {_revitVersion}) is listening on 127.0.0.1:{Port}.\n" +
-          $"Editing by Claude: {(WriteGate.Granted ? "ALLOWED for this Revit session" : "not allowed yet")}.\n" +
-          (BridgeFileIsMine() ? "This Revit is Claude's default. With several Revit sessions open, Claude still asks which one to edit (select_revit).\n"
-                              : "Another open Revit is Claude's default.\n") +
+          $"Editing by the AI assistant: {(WriteGate.Granted ? "ALLOWED for this Revit session" : "not allowed yet")}.\n" +
+          (BridgeFileIsMine() ? "This Revit is the AI assistant's default. With several Revit sessions open, it still asks which one to edit (select_revit).\n"
+                              : "Another open Revit is the AI assistant's default.\n") +
           $"Connection details: {BridgeFile}\nAudit log: {Audit.FilePath}";
 
     private const int MaxAcceptFailures = 50;   // in a row

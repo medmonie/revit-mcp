@@ -78,7 +78,7 @@ internal static class DetailOps
             ?? throw new InvalidOperationException("The model has no drafting view type.");
         var view = ViewDrafting.Create(doc, vft.Id);
         if (Str(p, "name") is string name) view.Name = name;
-        view.Scale = Int(p, "scale", 20, 1, 24000);
+        view.Scale = IntStrict(p, "scale", 20, 1, 24000);
         return new { id = view.Id.Value, name = view.Name, scale = view.Scale, template = TemplatePlaneOps.ApplyTypeDefault(view) };
     }
 
@@ -218,7 +218,7 @@ internal static class DetailOps
         XYZ a = U.NeedPt(p, "min"), b = U.NeedPt(p, "max");
         var callout = ViewSection.CreateCallout(doc, parent.Id, vft.Id, a, b);
         if (Str(p, "name") is string name) callout.Name = name;
-        if (Has(p, "scale")) callout.Scale = Int(p, "scale", 20, 1, 24000);
+        if (Has(p, "scale")) callout.Scale = IntStrict(p, "scale", 20, 1, 24000);
         return new { id = callout.Id.Value, name = callout.Name, parent = parent.Name, viewType = vft.Name, template = TemplatePlaneOps.ApplyTypeDefault(callout) };
     }
 
@@ -231,7 +231,7 @@ internal static class DetailOps
                    : mode == "dependent" ? ViewDuplicateOption.AsDependent : ViewDuplicateOption.Duplicate;
         if (!view.CanViewBeDuplicated(option))
             throw new ArgumentException($"View '{view.Name}' ({Kind(view)}) cannot be duplicated as '{mode}'.");
-        int count = Int(p, "count", 1, 1, 50);
+        int count = IntStrict(p, "count", 1, 1, 50);
         var names = Has(p, "names") ? StrList(p, "names", 50) : null;
         if (names != null && names.Count != count && Has(p, "count"))
             throw new ArgumentException("'names' must have one name per copy.");
@@ -260,7 +260,7 @@ internal static class DetailOps
     {
         var changed = new List<string>();
         if (Str(p, "name") is string name) { view.Name = name; changed.Add("name"); }
-        if (Has(p, "scale")) { view.Scale = Int(p, "scale", 100, 1, 24000); changed.Add("scale"); }
+        if (Has(p, "scale")) { view.Scale = IntStrict(p, "scale", 100, 1, 24000); changed.Add("scale"); }
         if (Has(p, "detail_level"))
         {
             string level = Choice(p, "detail_level", "medium", "coarse", "medium", "fine");
@@ -406,7 +406,7 @@ internal static class DetailOps
                                                      "Copy one from another open model first (views_copy_from with kind legend).");
         var legend = (View)doc.GetElement(source.Duplicate(ViewDuplicateOption.Duplicate));
         legend.Name = NeedStr(p, "name");
-        if (Has(p, "scale")) legend.Scale = Int(p, "scale", 50, 1, 24000);
+        if (Has(p, "scale")) legend.Scale = IntStrict(p, "scale", 50, 1, 24000);
         return new { id = legend.Id.Value, name = legend.Name, scale = legend.Scale, madeFrom = source.Name };
     }
 

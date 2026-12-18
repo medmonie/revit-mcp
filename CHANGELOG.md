@@ -5,6 +5,391 @@
 
 
 
+## 0.67.1 - 2026-12-18
+
+Fixes from the strict code audit of 0.67.0 (report AUDIT_revit_mcp_0.67.0.md). No new actions or operations.
+- Edit operations no longer clamp out-of-range whole numbers silently: a panel slot, wire count, hot / neutral / ground
+  conductors, scale, array count, columns, parts, hook angles and stairs numbers outside their range are refused with
+  the allowed range (Args.IntStrict). Before, slot 0 became slot 1 without a word.
+- MCP protocol: a request that is not valid JSON-RPC 2.0 (params not an object, wrong jsonrpc) but has an id is now
+  answered with -32600 Invalid Request instead of no answer. Nothing is written to stdout except protocol messages.
+- MCP resources: errors are returned as JSON-RPC errors (-32002 unknown resource, -32603 Revit not reachable) instead of
+  an error text inside the resource; the warnings resource now sends "limit" (it sent "max", which was ignored).
+- revit_edit schema: units, excel and worksharing actions are enums, so a wrong value is refused before Revit is called.
+  help all and model_close results are no longer cut by the output cap.
+- toposolid_import: the file path goes through the allowed_roots.txt check like every other file.
+- Quality gates: Save As into the scratch folder (model_new) is no longer cancelled by the save guard; a malformed limit
+  in guards.json is logged and skipped instead of breaking the guard.
+- Receipts: a failure of the Activity pane no longer turns a committed edit into an error.
+- Watch: the trial commit of a dry run no longer reports changes to the watch list.
+- Built for Revit 2024 and 2027 (0 warnings). The add-in fixes are not yet live-tested in Revit.
+
+## 0.67.0 - 2026-12-18
+
+Gap report build 3 (Mohamed 2026-12-18: "go for G11 to G15, g44, g45, g48, g40, g38, complete g27 & g23"). Versions
+0.61.0 to 0.67.0 were built together and live tested together (tests/live_v067.py). Every size, rule, limit and name
+comes from the engineer; Revit's own engines size, route and analyse. Live: Revit 2024 79/79, Revit 2027 79/79.
+- G48 (MCP layer): seven MCP resources (revit://model/info, model/levels, view/active, model/warnings, model/sheets,
+  model/worksets, session/activity) and eight prompts (clash_review, rebar_beam_schedule, hvac_route_from_ahu,
+  room_data_round_trip, sheet_publish, model_health_review, electrical_circuit_drafting, site_from_survey) in
+  server/mcp_extras.py. The stdio test now expects the prompts and resources capabilities.
+- G27 completed: Revit 2024 now has viewport_align (anchors are points of the viewport box; view_origin stays 2027 only)
+  and annotation_align (edges from each annotation's extent; tags move their heads and keep their leader ends, text
+  notes move their origin). On both years viewport_align also moves schedules placed on sheets (kind "schedule").
+  The schedule anchor property of the API is internal, so schedules align by their box. On 2027, corner anchors of a
+  viewport are crop-region points: the view's crop must be on.
+- mep_size_calc: a fixed height / width is matched against the model's duct sizes of that shape (Revit needs the list).
+
+## 0.66.0 - 2026-12-18
+
+- G44 quality gates on sync and save: guard_set {on sync|save, mode off|warn|block, checks {name: allowed count}, test?}
+  stores the engineer's checks for this PC (%LOCALAPPDATA%\RevitMcpBridge\guards.json). Checks: warnings_over,
+  unplaced_rooms, not_enclosed_rooms, unplaced_spaces, not_enclosed_spaces, cad_imports, in_place_over. Block cancels
+  the sync / save (Revit's own cancel); warn shows a dialog when the save came from a person, never during an MCP call.
+  guard_status read: settings, the checks run now (run: true, active gates only) and the recent gate results.
+- G45 Revit UI hooks: a dockable "MCP Activity" pane (ribbon button MCP Activity) listing every MCP edit as it
+  completes or fails; on Revit 2027 an "MCP bridge" submenu in the canvas context menu (show activity, allow edits,
+  stop editing). Revit 2027's toast API is internal, so there are no toasts.
+
+## 0.65.0 - 2026-12-18
+
+- G23 completed: toposolid_import builds a toposolid from a LandXML surface (points are N E Z; a file with several
+  surfaces needs 'surface') or a points file (.csv / .txt; unit, column order xyz / yxz / pxyz / pyxz, skip_lines),
+  in shared (default) or internal coordinates, with drop_duplicates and max_points. The topography link API is
+  internal (TopographyLink.Create), so a link cannot be created; topography_link_reload now points to this operation.
+
+## 0.64.0 - 2026-12-18
+
+- G38 workshare administration: worksharing_enable (after the commit; levels / grids and default workset names),
+  workset_rename, workset_delete (Revit's CanDeleteWorkset first; elements move to another workset or are deleted;
+  inside the batch, one Undo step) and the local_create action (a new local file from a file-server central, with
+  overwrite guard; a file that is not a Revit model is refused by name).
+- G40 more exports: export_obj and export_stl (from a 3D view; unit and resolution, STL binary and colour), export_sat
+  (model views, sheets refused), export_dwfx (merged or one per view) and export_dxf (DXF version). USD export options
+  are not in the Revit 2027.4 API.
+
+## 0.63.0 - 2026-12-18
+
+- G15 fabrication: fabrication_info read (configurations installed on this PC, the model's configuration, services and
+  their buttons), fabrication_config_set (configuration, profile, load / unload services), fabrication_convert (design
+  ducts / pipes to fabrication parts of a service), fabrication_part_place (a button on a level at a point, with
+  condition or width / depth, rotation, justification) and fabrication_hanger_place (hangers on a fabrication part at
+  distances, optionally attached to structure). The test PC has no fabrication configuration installed, so only the
+  reads and refusals were tested live.
+
+## 0.62.0 - 2026-12-18
+
+- G13 sizing: mep_size_calc (Revit 2027 SizingCalculator: flow, method, target velocity / friction, min / max size,
+  fixed height or width, snap to the size table; like an existing element or with fluid and roughness given).
+  Refused on 2024 with the reason. mep_network read: the MEP analytical network of an element (segments, nodes, flow
+  data; the critical path collector needs Revit 2025 or later).
+- G14 analytical systems: analytical_system_create (air systems with fan and coils, water loops with loop type,
+  chiller and condenser loop), zone_equipment_create (type, behaviour, air system, loops, coils, spaces),
+  systems_analysis_report (the Systems Analysis report view: style, run, weather file, output folder, workflow),
+  hvac_loads_report (Revit 2027) and the mep_analytical_systems read.
+
+## 0.61.0 - 2026-12-18
+
+- G11 routing preferences: routing_preferences read (each pipe / duct type's segments, elbows, junctions, crosses,
+  transitions, unions, mechanical joints, caps with size ranges) and routing_preference_set (add / replace / remove
+  rules, preferred junction).
+- G12 MEP settings: mep_settings read (pipe segments with sizes, duct sizes per shape, conduit standards, cable tray
+  sizes), mep_sizes_set (add / remove sizes per segment, shape or standard, new conduit standards based on one),
+  pipe_segment_create (material and schedule, sizes copied or given, roughness) and fluid_set (fluid types and their
+  temperature tables). Duct sizes are reported by nominal size only (Revit keeps no inner / outer values for them).
+- Live tested 0.61.0 to 0.67.0 together: Revit 2024 79/79, Revit 2027 79/79 (scratch project plus a Task 03 copy closed
+  without saving; fabrication placement not tested, no configuration installed).
+
+## 0.60.0 - 2026-12-14
+
+Electrical drafting follow-up (Mohamed 2026-12-14): home runs, tick marks and runs that change size. Every size,
+count and choice is the engineer's; Revit picks the fittings from the type's routing preferences.
+- wire_create: an item can be a home run (from an element to a free end point, home_run instead of to); Revit draws
+  the home run arrow at the free end. Wire rows now say homeRun and tickMarks.
+- wire_set (new): tick marks display by Revit's own choice labels (Calculated, On, Off in the tested models; an unknown
+  label lists them), hot / neutral / ground conductors, wire type, arc / chamfer on placed wires.
+- electrical_wires read: homeRun (an open end) and tickMarks per wire.
+- mep_route size_changes: points on straight segments where the run changes diameter or width / height; the segment
+  is split there and joined by a transition (reducer). Tested on conduit (32 to 20 mm) and cable tray (600 to 450 to
+  300 mm); the same code serves pipes and ducts.
+- Live tested on a Task 03 copy (closed without saving): Revit 2024 21/21, Revit 2027 21/21 (tests/live_v060.py).
+
+## 0.59.0 - 2026-12-14
+
+Stairs editing (Mohamed 2026-12-14, after the stairs question). Every value is the architect's; Revit's own stairs
+rules decide what it accepts, and the result shows Revit's numbers.
+- stairs_detail read: each stairs (type, levels, offsets, desired and actual risers, riser height, tread depth) with its
+  runs (style, width, risers, treads, begins / ends with a riser, elevations, justification) and landings (automatic,
+  height, thickness); stairs, run and landing types with every value the new type operations change.
+- stairs_set: edits a placed component stairs in Revit's stairs edit scope after the commit, all or nothing: desired
+  risers, tread depth, type, base / top offset, run widths, begins / ends with a riser, landing heights. Returns the
+  stairs before and after and Revit's warnings. Revit keeps a landing at a whole number of risers (a note says so).
+- stairs_type_set (max riser height, min tread depth, min run width, run and landing types, end connection,
+  calculation rule values), stairs_run_type_set (treads, risers, thicknesses, slanted, nosing length / profile /
+  position, tread and riser profiles, riser-to-tread connection, tread and riser materials; monolithic material,
+  structural depth and underside on monolithic run types) and stairs_landing_type_set (thickness, material, same as
+  run), each optionally on a copy.
+- API limits found: the construction method is fixed by the stairs family and a run type's total depth is read-only;
+  Revit 2024 / 2027 stairs types carry no calculator on / off flag (refused with the reason); a non-monolithic landing
+  type takes no thickness (Revit's refusal is returned).
+- Live tested: Revit 2024 28/28, Revit 2027 28/28 (tests/live_v059.py).
+
+## 0.58.0 - 2026-12-14
+
+Site and topography (roadmap phase 25; gap G23). Every elevation, interval and choice is the engineer's.
+- site_topography read: toposolids (type, level, sub-divisions, host surface, lowest / highest, points; on Revit 2027
+  the elements excavating or meeting them with volumes), toposolid types with their contour settings, legacy
+  topography surfaces, topography links and (2027) the project toposolid settings.
+- toposolid_contours_set: a toposolid type's contours (optionally on a copy): single contours and ranges (start, stop,
+  step) on a contour subcategory, or clear them. Revit takes no open-ended range: stop is required.
+- toposolid_split (closed loops on the toposolid's sketch plane), toposolid_simplify (share of inner points kept),
+  toposolid_from_surface (a toposolid from a legacy topography surface).
+- Revit 2027: toposolid_excavate (by floors, walls, pads, generic models that touch it, or remove that) and
+  toposolid_settings_set (smoothed surface, cut / void stability); Revit 2024 refuses them with the reason.
+- topography_link_reload: reload linked topography. The API cannot create a topography link (it is made in Revit,
+  Insert > Link Topography): gap G23 is built in part.
+- Live tested: Revit 2024 19/19, Revit 2027 23/23 (tests/live_v058.py).
+
+## 0.57.0 - 2026-12-14
+
+Curtain panels and mullions, wall layer wrapping and walls by face (roadmap phase 25; gaps G21, G22).
+- curtain_layout read: a curtain wall's or system's panels (a panel changed to a wall type is reported as the wall)
+  and mullions (type, pinned, lockable, locked); wall_layers read: basic wall types' layers with wrapping at inserts
+  and ends and (2027) layer priorities.
+- curtain_panel_set: panels (by id or every panel of a host) to a curtain panel, door / window panel or wall type;
+  pinned panels skipped unless unpin.
+- mullion_set: mullion type, join (continuous) or break, lock; a corner mullion type on a grid mullion is refused with
+  the reason.
+- wall_layers_set: wrapping at inserts and at ends, which layers wrap, and (2027) layer priority 0 to 5, optionally on
+  a copy; a layer number outside the type is refused (no longer brought to the nearest layer).
+- face_wall_create: walls of a type on the vertical faces of a mass or generic model. In the live test Revit refused
+  the faces of a loadable generic model box (reported as skipped).
+- Live tested: Revit 2024 17/17, Revit 2027 17/17 (tests/live_v057.py).
+
+## 0.56.0 - 2026-12-14
+
+Railings, multistorey stairs and stairs paths (roadmap phase 25; gap G20). Every value is the architect's.
+- stairs_railings read: stairs, multistorey stairs (connected levels, pinned members), stairs paths, railings, railing
+  types, top rail / handrail types and stairs path types (with Family : Type labels). Rail heights of a type with no
+  such rail are null (Revit throws for them).
+- multistory_stairs_create / multistory_stairs_set (connect, disconnect, unpin, pin); stairs_path_create in a plan
+  view or on every storey; a path already on the stairs in the view is refused with its id, if_exists: update sets its
+  type, texts and offset; down text needs an automatic up / down path type.
+- stairs_path_type_set, railing_type_set (top rail, handrails, baluster per tread), rail_type_set (handrail height,
+  clearance, fillet, join, transition, profile, extensions, supports: a layout needs a support family on the type),
+  railing_set (path, closed, flip, host, remove host, reset where Revit allows it, storeys).
+- Live tested: Revit 2024 23/23, Revit 2027 23/23 (tests/live_v056.py).
+
+## 0.55.0 - 2026-12-14
+
+Lighting, area and volume settings (roadmap phase 25; gaps G19, G24).
+- lighting read and light_group_set, light_view_set, light_type_set (photometric data: intensity as flux, luminous
+  intensity, illuminance or wattage x efficacy; colour temperature or preset; loss factor basic or advanced; dimming
+  colour, colour filter; distribution and emit shape). Values are the lighting designer's.
+- area_volume_settings read and area_volume_settings_set (compute volumes, room and space boundary location);
+  spatial_recenter on Revit 2027.
+- After a boundary change Revit measures new rooms at the new boundary at once, but keeps placed rooms' area (on Revit
+  2027 also their perimeter) at the old boundary until it re-measures them; nudging offsets or re-applying the setting
+  did not refresh them, so the result says so in a note.
+- Smoke test single-tool description budget raised from 35000 to 40000 characters (the all-actions description is
+  about 36k).
+- Live tested: Revit 2024 29/29; Revit 2027 13/13 settings part and 17/17 lighting part (lighting from the run before
+  the last area / volume change, code unchanged) (tests/live_v055.py).
+
+## 0.54.0 - 2026-12-14
+
+Electrical analytical model (roadmap phase 25; gap G18).
+- power_distribution read; power_node_create, power_node_connect, area_load_type_create, area_load_boundary_create,
+  area_load_create. Ratings, voltages and loads are the engineer's; Revit computes currents and totals.
+- Revit 2027 connects an analytical load or area load only when its voltage and phases match the upstream distribution
+  system (area loads default to 480 V): refusals now carry Revit's message and both nodes' state.
+- Area load type: the power factor is set before the density, so the density given is kept.
+- Fix: voltage types are in volts in the API (AddVoltageType, ActualValue), not internal units:
+  electrical_settings_add and the electrical_settings read had stored and reported them scaled.
+- Live tested: Revit 2024 25/25, Revit 2027 29/29 (tests/live_v054.py).
+
+## 0.53.0 - 2026-12-14
+
+Cable types and circuit naming (roadmap phase 25; gaps G16, G17).
+- Revit 2027: cable_standards read and cable_standards_create (conductor and insulation materials, temperature
+  ratings, conductor sizes, cable sizes, cable types from the office standard; nothing is sized), circuit_cable_set
+  (cable type and size on circuits).
+- circuit_naming_schemes read and circuit_naming_scheme_set (parts, project default, panels' scheme). The circuit
+  number itself is not a valid scheme part (circular): use Circuit Naming Index.
+- Live tested: Revit 2024 17/17, Revit 2027 28/28 (tests/live_v053.py).
+
+## 0.52.0 - 2026-12-13
+
+Three-tool MCP surface (roadmap phase 24; gap G46).
+- REVIT_MCP_TOOLS=three gives three tools: revit_read (pure reads; readOnlyHint true, destructiveHint false,
+  idempotentHint true, so a client can run it without asking), revit_session (opens, closes, selects and shows in
+  Revit, watches, previews, cancels, and the local reports and workbooks that write files: qs_report, mep_report,
+  room_report, bbs_report, params_to_excel, excel_template, select_revit), and revit_edit (every model change).
+  Each tool refuses the others' actions with the tool to use; revit_session refuses model_close with discard_changes
+  (that stays on revit_edit).
+- The Claude Desktop config written by install / configure_clients sets REVIT_MCP_TOOLS=three unless REVIT_MCP_TOOLS or
+  REVIT_MCP_SPLIT is already set; other clients keep one tool. REVIT_MCP_TOOLS=one or two (or REVIT_MCP_SPLIT=1 / 3)
+  choose the surface; the default without a setting is still the single revit tool.
+- Live tested: Revit 2024 18/18, Revit 2027 18/18 (tests/live_v052.py, the real server over stdio).
+
+## 0.51.0 - 2026-12-13
+
+Adaptive components and DirectShape (roadmap phase 24; gaps G34, G35). Every point, size, category and factor is the engineer's.
+- adaptive_family_create: a simple adaptive component family from the adaptive template: placement points at the given
+  coordinates, reference curves through them (open or closed) and, for a closed loop, an extrusion of a given depth or
+  a surface; saved and loaded after the commit.
+- adaptive_place: adaptive component instances on the given points; the number of points must equal the family's
+  placement points (refused otherwise, and for non-adaptive types); flip and comments.
+- directshape_create: native elements with a category from a SAT / STEP / STL / OBJ / 3DM / SKP file (Revit's
+  ShapeImporter; source_units for unitless SAT, scale for a factor on the file's geometry) or a triangle mesh; with
+  type_name a DirectShape type placed at several points (rotation about Z), with type an existing one placed again.
+  In the live test Revit 2024 and 2027 both read an ASCII STL's units as centimetres (1000 units became 10 m): scale 0.1
+  brings a file in mm to size; the result's firstBox shows the size.
+- Live tested: Revit 2024 26/26, Revit 2027 26/26 (tests/live_v051.py).
+
+## 0.50.0 - 2026-12-13
+
+Provenance and carbon data (roadmap phase 24; gaps G32, G33).
+- Provenance stamp: every committed MCP edit stamps the elements it creates or changes with an extensible storage
+  entity (operation id, operations, Revit user, UTC time, bridge version; creator kept, last change and a change count).
+  A dynamic model updater writes it inside the edit's own transaction, so it is part of the same Undo step; only MCP
+  batches are stamped (user edits never), dry runs leave none, and the updater is optional (no warning when a model
+  opens without the add-in). The edit result gives provenance.stamped. provenance (read): by ids, by operation_id, or a
+  summary of the stamped edits. The stamp is the bridge's own record and holds no design content.
+- Revit 2027: material_carbon_set gives materials an embodied carbon asset: one already in the model (made or picked
+  from the carbon database in Revit's Embodied Carbon tab), the asset another material uses, or a new empty named
+  asset; or removes it; source text (e.g. the EPD reference) is stored on the asset. Revit 2027 gives add-ins no way to
+  set a carbon coefficient or its unit (EmbodiedCarbonAsset has no setters and the asset exposes no coefficient
+  parameter; found in the live test), so coefficient / unit are refused with that reason and the engineer enters them
+  in Revit. material_carbon reads the assets (coefficient, unit, provider, category, source; null when not set);
+  shared_parameter_file_write writes the shared parameters the model uses to a .txt; extended_properties lists
+  extended properties links and their parameters. On Revit 2024 these are refused with the reason.
+- Provenance.Touch stamps changes the updater does not see (a material's carbon asset id).
+- Live tested: Revit 2024 16/16, Revit 2027 25/25 (tests/live_v050.py).
+- Not built: creating extended properties links (they come from Autodesk Data Exchange / cloud datasets in the Revit UI).
+
+## 0.49.0 - 2026-12-13
+
+Sheets and output (roadmap phase 24; gaps G25 to G28). Every setting, size and position is the engineer's.
+- sheet_set_create: saved sheet sets from sheet number / name patterns or views; replace changes the list.
+- export_setup_create: saved PDF setups (paper, orientation, colour, raster quality, zoom or fit, placement, hide
+  options, combine) and DWG setups (shared coordinates, merged views, colours, units, solids, layer standard; a DWG
+  setup does not keep the AutoCAD version, so export_dwg takes version). export_pdf and export_dwg take setup.
+- print_setting_create: saved print settings for a printer (paper, orientation, zoom, placement, colour, quality,
+  hidden lines, hide options). print: a sheet set or sheets / views with a saved setting, to a file in an allowed
+  folder, or to paper only with confirm: true. Virtual PDF / XPS printers are refused: Revit cannot send them to
+  paper, and to a file they open their own Save dialog, which blocked Revit in the live test (Microsoft Print to PDF
+  ignores the file name Revit gives); PDF goes through export_pdf. output_setups (read) lists sets, setups, settings
+  and the printer.
+- image_place: images (png, jpg, bmp, tif, or a pdf page) on 2D views and sheets at a point, by an anchor, with a
+  width and / or height, background or foreground; an image already loaded from the same file is reused.
+- draw_order: detail elements to front, back, forward or backward; the result gives their order.
+- Revit 2027: viewport_align puts viewports' centre, a corner or the view origin at a sheet point or on another
+  viewport's same anchor (the centre and corners are crop region points: a view with its crop off is refused with
+  the fix, view_set crop_active or anchor view_origin); annotation_align lines up tags and text on an edge or centre line keeping leaders on their
+  elements; tag_edit takes leader_start (attached / free) and reset_to_reference for room, space and area tags.
+  On Revit 2024 these are refused with the reason.
+- Not built: a schedule's anchor on a sheet (ScheduleSheetInstance.ScheduleAnchor is internal in the 2027.4
+  reference assemblies); background PDF export (it would finish after the files are published from the staging folder).
+- viewport_place: a view Revit will not put on a sheet (an analytical plan) is refused with the reason instead of a
+  NullReferenceException (found by the 0.49.0 live test).
+
+## 0.48.0 - 2026-12-13
+
+Structural extras (roadmap phase 24; gaps G8 to G10). Every target, distance, fixity and name is the engineer's.
+- rebar_constraint_set: a rebar handle (an edge, the start or end of a bar) constrained to a host face, the cover or
+  another bar, at the distance given, as its preferred constraint; or the preferred constraint removed. The face (top,
+  bottom, side0, side1, end0, end1) or a candidate index picks among what Revit offers; nothing is picked when more than
+  one matches. Revit 2024 uses SetPreferredConstraintForHandle, Revit 2027 SetPreferredConstraint.
+- rebar_constraints (read): each handle's current and preferred constraint, and with candidates: true the constraints
+  Revit offers on the host.
+- analytical_link_create: analytical links between analytical nodes (by id, or a point at a node within a tolerance),
+  of the link type named. analytical_link_type_set: a link type made (duplicated) or changed, fixed / released per
+  translation and rotation. analytical_opening_create: an opening in an analytical panel from a closed outline.
+  analytical_links (read): nodes with their connected elements, links, link types with their fixity.
+- load_usage_create, load_nature_create; load_combination_create takes usages; list_loads lists usages and natures.
+- steel_coping_set: copes on steel beams / columns around the cutters given (add, remove, or set the list), and the
+  coping distance.
+- Not built: steel plates, bolts and welds are only in the Advance Steel API, not in RevitAPI.dll.
+- Tests: smoke_test ALL OK; tests/live_v048.py ALL CHECKS OK (37) in Revit 2024 and in Revit 2027 (scratch projects, never
+  saved). The first 2024 run showed that a floor's edge faces all come back as face kind "tagged", so a face kind
+  cannot tell two candidates apart: candidates now carry the target face's outward normal, and rebar_constraint_set
+  picks by normal (or by the candidate's index) and refuses an ambiguous request with the list.
+
+## 0.47.0 - 2026-12-13
+
+Template standards (roadmap phase 24; gaps G7, G29 to G31). Every value is the office standard's, as given.
+- rebar_standards_create: bar types (nominal and model diameter, standard / hook / stirrup bend diameters, maximum bend
+  radius, deformation, hook lengths per hook type; mass per metre on Revit 2027), hook types (angle, extension
+  multiplier, style), cover types, and planar rebar shapes by segments (each segment driven by a rebar shape parameter
+  already in the model, A, B, C ..., with its default length and the turn into the next segment; hook angles at the
+  ends). if_exists: fail, skip or update (shapes cannot be updated).
+- rebar_cover_set: cover types on hosts, for all faces or top, bottom, other, exterior, interior.
+- units_set: project units per spec (unit, accuracy, symbol, trailing zeros, digit grouping), decimal and digit
+  grouping symbols. Specs and units by their API names (Length, Area ...; Millimeters, SquareMeters ...).
+- object_style_set: projection / cut line weight, colour, line patterns and material of a category or subcategory;
+  create: true makes a subcategory (a subcategory of Lines is a line style). line_pattern_create: dashes, spaces, dots.
+- phase_filter_create: new / existing / demolished / temporary as by category, overridden or not displayed.
+- selection_set_create: saved selection sets (replace or add); filter_apply now takes a selection set by name too.
+- Tests: smoke_test ALL OK; tests/live_v047.py ALL CHECKS OK (30) in Revit 2024 and in Revit 2027 on the first run
+  (scratch projects, never saved).
+
+## 0.46.0 - 2026-12-13
+
+Coordination views (roadmap phase 24; gaps G1 to G6 of the API gap report). Every value comes from the request.
+- view_3d_set: a 3D view's section box (a box in model coordinates, or around elements plus a margin), section box
+  off, camera (eye, target, up), lock (save orientation and lock, isometric only) / unlock, and a zoom of the window to
+  the box after the commit. A locked view refuses camera and box changes until lock: false. view_3d_info reads it all
+  back (box, eye, forward, up, perspective, locked, temporary hide / isolate, template).
+- view_temporary: temporary isolate / hide by elements or by categories, and reset (not saved with the model).
+- view_visibility_set: per view, several views or a view template: workset visibility (visible, hidden, use_global)
+  and Revit link display (by host view, or by a named view of the link; on the instance or the link type), and
+  links_reset. workset_default_visibility_set: a workset's "Visible in all views". view_visibility_info reads both,
+  with each link's mode and where the override sits.
+- analysis_display / analysis_display_clear: values the engineer gives, drawn with Revit's Analysis Visualization
+  Framework, at points (markers) or on element faces (top faces or all; coloured surface), with a display style found
+  by name or created (kind, min / max colour, legend, labels, marker size). Nothing is computed.
+- site_location_set: latitude / longitude, time zone, place name, geographic coordinate system id; match_city (Revit
+  picks the city and time zone) is Revit 2027 only and refused on 2024 with the reason.
+- show_elements: outline: true zooms and centres the box around the elements (plus margin) in the active view.
+- canvas_markers / canvas_markers_clear: image markers at points in a view (TemporaryGraphicsManager in-canvas
+  controls; session graphics, never saved), tooltip on Revit 2027; a default blue dot image is generated.
+- Not built from the plan: Revit 2027's UIDocument.ShowElementsWithOutline and SiteLocation.IsGeolocated /
+  GetEPSGCode / SetBasicGeolocationWithDatum are documented in the API XML but internal in the 2027.4 reference
+  assemblies, so they cannot be called (outline uses UIView.ZoomAndCenterRectangle instead).
+- ExportOps: ElementId.IntegerValue (obsolete) replaced by Value; the 2024 build has no warnings now.
+- Tests: smoke_test ALL OK; tests/live_v046.py ALL CHECKS OK (34) in Revit 2024 and in Revit 2027 (scratch projects, never
+  saved). The first 2024 run found that Revit refuses analysis results on faces it does not draw in the view: the
+  operation now skips those faces and refuses an element that is hidden there with a clear reason.
+
+## 0.45.0 - 2026-12-13
+
+Annotation and text with their operations; the Modify tab's missing tools.
+- dimension_create: a linear dimension between references you name, in plans, sections, elevations and drafting views:
+  grids, levels, reference planes, lines, or element faces (both outer faces, min / max, or the face nearest a point).
+  Aligned (square to the first named reference), horizontal, vertical or at an angle; more than two references make a
+  chain (optionally EQ). Non-parallel references are refused (dimension_angular covers angles).
+- dimension_set: text override, prefix, suffix, above / below for the whole dimension or chosen segments; EQ, lock,
+  leader, type, text position reset, move. dimension_type_set: change or copy a dimension type (text font, size, bold /
+  italic / underline, width factor, colour, line weight, prefix / suffix, units and decimals).
+- text_note_create: width (wrapping), horizontal / vertical alignment, rotation, keep readable, leaders (straight or arc,
+  left or right, with elbow) and formatting (bold, italic, underline, all caps, superscript, subscript, lists) for the
+  whole note or a piece of its text.
+- text_note_set: text, append a line, type, width, alignment, position, move, rotate, leaders added / removed, formatting.
+  text_find_replace: across the model, some views, or sheets and the views on them (match case, whole word), keeping
+  the formatting around the replaced text. text_type_set: change or copy a text type (font, size, bold / italic /
+  underline, width factor, colour, line weight, background, border, tab size, arrowhead).
+- tag_elements: mode category | multi_category | material. symbol_place: generic annotation symbols at points.
+- list_annotations: text notes also give position, width, alignment and leader count.
+- Modify: offset (copy or move sideways; true offset for curved lines), trim_extend (corner, or one / many to a grid,
+  reference plane or element, keeping the side you point at), split (points, distances or equal parts, optional gap;
+  pipes and ducts use Revit's break; a wall's doors stay on their piece), scale (lines and walls in plan), paint / remove
+  paint on faces, cut_geometry (void or solid cut, and uncut), copy_to_levels (Paste Aligned to Selected Levels:
+  copies re-hosted on the target levels with their offsets), copy_to_views (Paste Aligned to Selected Views for
+  view-specific elements), wall_join_type (butt / miter / square off).
+- rotate: copy option. mirror: axis may be a grid, reference plane or straight line.
+- No API, left to the user: Split Face, spot slope, beam annotations, matchlines, spell check.
+
 ## 0.44.0 - 2026-12-13
 
 View templates and reference planes, beyond create / apply.
@@ -12,13 +397,6 @@ View templates and reference planes, beyond create / apply.
   phase filter, categories hidden / shown, and which properties it controls (include / exclude by name, or all / none).
 - view_template_duplicate: copy a template under a new name. view_template_default: the template a view type gives its
   new views (or 'none').
-  Views made through the bridge (view_plan_create, view_3d_create, section_create, elevation_create, callout_create,
-  drafting_view_create, area_plan_create) now get their view type's default template, as views made in Revit do (the
-  API leaves it out); the result names it. A template of another kind of view (a plan template for a section type) is
-  refused: Revit's own check accepts it.
-- view_template_set refuses crop and scope box settings (a template has none); list_reference_planes counts the work
-  planes lying on each plane.
-- Tested in Revit 2024 (tests/live_v044.py, scratch project): ALL CHECKS OK, 37 checks.
 - view_template_apply: pick views by view type, level and name as well as by name; only_without_template leaves views
   that already have one. 'views' is now optional.
 - view_template_info (read): every template with its users and the view types defaulting to it; one template in full

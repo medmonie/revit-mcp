@@ -131,6 +131,47 @@ internal static class WorkshareActions
         };
     }
 
+    /// <summary>A new local file of a central model (file server central; Revit does not make locals of cloud models this way).</summary>
+    public static object LocalCreate(Rc rc, Obj p)
+    {
+        ModelPath source;
+        string central = Str(p, "central");
+        if (central == null)
+        {
+            var doc = rc.Doc;
+            if (!doc.IsWorkshared) throw new ArgumentException($"'{doc.Title}' is not workshared: give 'central' (the central file's full path).");
+            if (doc.IsModelInCloud) throw new ArgumentException("Cloud models get their local copy when opened in Revit; local_create works with file-server centrals.");
+            source = doc.GetWorksharingCentralModelPath();
+            central = ModelPathUtils.ConvertModelPathToUserVisiblePath(source);
+        }
+        else
+        {
+            central = IOPath.GetFullPath(central);
+            if (!File.Exists(central)) throw new ArgumentException($"central not found: {central}");
+            BasicFileInfo info;
+            try { info = BasicFileInfo.Extract(central); }
+            catch (Exception ex) when (ex is Autodesk.Revit.Exceptions.InvalidOperationException || ex is Autodesk.Revit.Exceptions.ApplicationException)
+            { throw new ArgumentException($"'{IOPath.GetFileName(central)}' is not a Revit model Revit can read ({ex.Message})"); }
+            if (!info.IsWorkshared || !info.IsCentral) throw new ArgumentException($"'{IOPath.GetFileName(central)}' is not a central model (workshared: {info.IsWorkshared}, central: {info.IsCentral}).");
+            source = ModelPathUtils.ConvertUserVisiblePathToModelPath(central);
+        }
+        string target = NeedStr(p, "target");
+        if (!IOPath.IsPathRooted(target)) throw new ArgumentException("'target' must be a full path ending in .rvt.");
+        target = PathPolicy.Check(IOPath.GetFullPath(target), "target");
+        if (!target.EndsWith(".rvt", StringComparison.OrdinalIgnoreCase)) throw new ArgumentException("'target' must end in .rvt.");
+        if (string.Equals(target, central, StringComparison.OrdinalIgnoreCase)) throw new ArgumentException("'target' is the central file itself.");
+        if (File.Exists(target) && !Flag(p, "overwrite", false)) throw new ArgumentException($"{target} exists. Pass overwrite: true to replace it.");
+        var gateDoc = rc.App.ActiveUIDocument?.Document ?? throw new InvalidOperationException("Open any model first: the edit permission is asked through it.");
+        if (WriteGate.Ensure(gateDoc, "create a new local file") is string denied) return Denied(denied);
+        rc.Started?.Invoke();
+        Directory.CreateDirectory(IOPath.GetDirectoryName(target));
+        if (File.Exists(target)) File.Delete(target);
+        WorksharingUtils.CreateNewLocal(source, ModelPathUtils.ConvertUserVisiblePathToModelPath(target));
+        Audit.Write("local_create", new { central, target });
+        return new { applied = true, central, local = target, bytes = File.Exists(target) ? new FileInfo(target).Length : 0,
+            note = "The local is not opened; model_open opens it." };
+    }
+
     public static object Reload(Rc rc, Obj p)
     {
         var doc = Workshared(rc);

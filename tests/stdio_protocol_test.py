@@ -48,8 +48,14 @@ def main():
             assert send("tools/call", id=6, params={"name": "unknown", "arguments": {}})["error"]["code"] == -32602
             bad = send("tools/call", id=7, params={"name": "revit", "arguments": {"action": "ping", "extra": 1}})
             assert bad["result"]["isError"]
-            assert send("prompts/list", id=8)["result"]["prompts"] == []
-            assert send("resources/list", id=9)["result"]["resources"] == []
+            prompts = {p["name"]: p for p in send("prompts/list", id=8)["result"]["prompts"]}
+            assert len(prompts) == 8 and "hvac_route_from_ahu" in prompts, prompts.keys()
+            assert {a["name"] for a in prompts["site_from_survey"]["arguments"]} == {"file", "level"}
+            text = send("prompts/get", id=10, params={"name": "site_from_survey", "arguments": {"file": "C:/s.xml"}})["result"]
+            assert "toposolid_import" in text["messages"][0]["content"]["text"] and "C:/s.xml" in text["messages"][0]["content"]["text"]
+            resources = {r["uri"] for r in send("resources/list", id=9)["result"]["resources"]}
+            assert len(resources) == 7 and "revit://session/activity" in resources, resources
+            assert "prompts" in init["capabilities"] and "resources" in init["capabilities"]
             proc.stdin.close()
             assert proc.wait(timeout=15) == 0
             reader.join(3)

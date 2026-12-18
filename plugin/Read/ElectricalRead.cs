@@ -48,8 +48,20 @@ internal static class ElectricalRead
             ["length"] = Shown(s, "RBS_ELEC_CIRCUIT_LENGTH_PARAM"), ["elementCount"] = els.Count,
             ["phaseLoadVA"] = PhaseLoads(s), ["pathMode"] = PathMode(s),
             ["elements"] = els.Take(maxElements).Select(x => x.Id.Value).ToList(),
+#if !REVIT2024
+            ["cableType"] = doc.GetElement(s.CableType)?.Name,
+            ["cableSize"] = CableSizeName(doc, s.CableSize),
+#endif
         };
     }
+
+#if !REVIT2024
+    private static string CableSizeName(Document doc, ElementId id)
+    {
+        if (id == null || id == ElementId.InvalidElementId) return null;
+        try { return Autodesk.Revit.DB.Electrical.CableSize.GetCableSize(doc, id)?.Name; } catch { return null; }
+    }
+#endif
 
     internal static double VA(double internalValue) => Math.Round(UnitUtils.ConvertFromInternalUnits(internalValue, UnitTypeId.VoltAmperes), 1);
 

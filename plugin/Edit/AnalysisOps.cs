@@ -268,9 +268,16 @@ internal static class AnalysisOps
             comps.Add(new LoadComponent(target.Id, f));
             echo.Add(new { of = target.Name, factor = f });
         }
+        var usageIds = new List<ElementId>();
+        foreach (string u in StrList(p, "usages", 50, false))
+            usageIds.Add((new FilteredElementCollector(doc).OfClass(typeof(LoadUsage))
+                .FirstOrDefault(x => string.Equals(x.Name, u, StringComparison.OrdinalIgnoreCase))
+                ?? throw new ArgumentException($"No load usage '{u}'. Usages: {string.Join(", ", new FilteredElementCollector(doc).OfClass(typeof(LoadUsage)).Select(x => x.Name))} (load_usage_create makes one).")).Id);
         var combo = LoadCombination.Create(doc, name, type, state);
         combo.SetComponents(comps);
-        return new { id = combo.Id.Value, name = combo.Name, type = type.ToString(), state = state.ToString(), components = echo };
+        if (usageIds.Count > 0) combo.SetUsageIds(usageIds);
+        return new { id = combo.Id.Value, name = combo.Name, type = type.ToString(), state = state.ToString(), components = echo,
+                     usages = combo.GetUsageIds().Select(x => doc.GetElement(x)?.Name).ToList() };
     }
 
     // ---------------------------------------------------------------- loads

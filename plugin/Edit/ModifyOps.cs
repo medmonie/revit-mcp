@@ -102,7 +102,7 @@ internal static class ModifyOps
     {
         var ids = IdsOf(c.Elements(p));
         var v = Displacement(p);
-        int count = Int(p, "count", 1, 1, 200);
+        int count = IntStrict(p, "count", 1, 1, 200);
         var made = new List<long>();
         for (int k = 1; k <= count; k++)
             made.AddRange(EditContext.Values(ElementTransformUtils.CopyElements(c.Doc, ids, v.Multiply(k))));
@@ -113,14 +113,37 @@ internal static class ModifyOps
     {
         var ids = IdsOf(c.Elements(p));
         var at = U.NeedPt(p, "center");
-        ElementTransformUtils.RotateElements(c.Doc, ids, Line.CreateBound(at, at + XYZ.BasisZ), U.Rad(NeedDbl(p, "angle")));
+        var axis = Line.CreateBound(at, at + XYZ.BasisZ);
+        double ang = U.Rad(NeedDbl(p, "angle"));
+        if (Flag(p, "copy", false))
+        {
+            var made = ElementTransformUtils.CopyElements(c.Doc, ids, XYZ.Zero);
+            ElementTransformUtils.RotateElements(c.Doc, made, axis, ang);
+            return new { rotated = made.Count, copy = true, ids = EditContext.Values(made) };
+        }
+        ElementTransformUtils.RotateElements(c.Doc, ids, axis, ang);
         return new { rotated = ids.Count };
     }
 
     private static object Mirror(EditContext c, Obj p)
     {
         var ids = IdsOf(c.Elements(p));
-        XYZ a = U.NeedPt(p, "axis_start"), b = U.NeedPt(p, "axis_end");
+        XYZ a, b;
+        if (Has(p, "axis"))
+        {
+            // a grid, reference plane or straight line (name or id) as the mirror axis
+            var spec = Ref(p, "axis");
+            Line ax = null;
+            var grid = new FilteredElementCollector(c.Doc).OfClass(typeof(Grid)).Cast<Grid>().FirstOrDefault(g => string.Equals(g.Name, spec, StringComparison.OrdinalIgnoreCase));
+            if (grid != null) ax = grid.Curve as Line;
+            else if (Find.IsId(spec, out var aid) && c.Doc.GetElement(aid) is Element ae)
+                ax = ae is Grid g2 ? g2.Curve as Line : ae is ReferencePlane rp2 ? Line.CreateBound(rp2.BubbleEnd, rp2.FreeEnd)
+                   : (ae is CurveElement ce ? ce.GeometryCurve : (ae.Location as LocationCurve)?.Curve) as Line;
+            else { var rp = TemplatePlaneOps.PlaneOf(c.Doc, spec); ax = Line.CreateBound(rp.BubbleEnd, rp.FreeEnd); }
+            if (ax == null) throw new ArgumentException($"axis '{spec}' is not a straight grid, reference plane or line.");
+            a = ax.GetEndPoint(0); b = ax.GetEndPoint(1);
+        }
+        else { a = U.NeedPt(p, "axis_start"); b = U.NeedPt(p, "axis_end"); }
         var dir = new XYZ(b.X - a.X, b.Y - a.Y, 0);
         if (dir.GetLength() < 0.003) throw new ArgumentException("axis_start and axis_end are the same point.");
         var plane = Plane.CreateByNormalAndOrigin(dir.Normalize().CrossProduct(XYZ.BasisZ), a);

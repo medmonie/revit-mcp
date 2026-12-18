@@ -8,13 +8,28 @@
    (all its settings files, 6.x included), to Codex, and to Gemini CLI and Google Antigravity when they are installed.
    Your other servers and your own `revit` settings are kept; each settings file is backed up first.
 3. Start Claude Desktop, start Revit, choose **Always Load** when asked, open a model and ask
-   *"Ping Revit and tell me which model is open."* (it shows 0.44.0).
+   *"Ping Revit and tell me which model is open."* (it shows 0.67.1).
 
 ChatGPT desktop shares the Codex settings (`~/.codex/config.toml`), so it gets the `revit` server from the same install
 (tool timeout 3600 s, startup 30 s). Gemini CLI (`~/.gemini/settings.json`) and Antigravity
 (`~/.gemini/config/mcp_config.json`) get the same one-hour tool timeout in their own keys. Uninstall: `uninstall.bat`
 from the same zip.
 Full guide: [README](https://github.com/medmonie/revit-mcp#readme).
+
+## New in 0.67.1 (121 read actions, 348 edit operations)
+
+Fixes from a strict code audit: out-of-range numbers in edits are refused instead of silently clamped (a panel slot 0
+no longer becomes slot 1), invalid JSON-RPC requests get an answer, MCP resources report errors properly, stricter
+input schemas, toposolid import checks allowed folders, model_new is no longer blocked by the save guard.
+
+## New since 0.44.0 (0.45.0 to 0.67.0)
+
+The gap report builds against the Revit API, each live tested on Revit 2024 and 2027:
+- **Annotation and Modify (0.45):** dimensions between named references, text notes with leaders and formatting,
+  find / replace text, offset, trim / extend, split, scale, paint, cut geometry, copy to levels and views.
+- **Gap builds 1 to 3 (0.46 to 0.67):** analysis results, views and graphics, site and toposolids, stairs editing
+  (0.59), wires with home runs and tick marks, MEP size transitions (0.60), fabrication parts, viewport and annotation
+  alignment, seven MCP resources and eight MCP prompts (0.61 to 0.67), and more. See the CHANGELOG for every version.
 
 ## New in 0.41.0 (89 read actions, 233 edit operations)
 

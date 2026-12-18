@@ -9,6 +9,10 @@ internal static class EditEngine
 {
     private const int MaxOperations = 500;
 
+    /// <summary>True only while a dry run's trial commit runs (it is rolled back at once). Updaters that record changes
+    /// (the change watch) skip it, so watch_changes does not list elements that never existed. Main thread only.</summary>
+    public static bool InTrialCommit { get; private set; }
+
     private static readonly Dictionary<string, Func<EditContext, Obj, object>> Ops =
         new Dictionary<string, Func<EditContext, Obj, object>>(StringComparer.OrdinalIgnoreCase);
 
@@ -20,6 +24,8 @@ internal static class EditEngine
         ViewOps.Register(Ops);
         DocOps.Register(Ops);
         TemplatePlaneOps.Register(Ops);
+        AnnotationExtraOps.Register(Ops);
+        ModifyExtraOps.Register(Ops);
         RebarOps.Register(Ops);
         ReinforcementOps.Register(Ops);
         ModelOps.Register(Ops);
@@ -57,6 +63,26 @@ internal static class EditEngine
         ArchExtraOps.Register(Ops);
         SteelCoordOps.Register(Ops);
         MepSlopeOps.Register(Ops);
+        CoordViewOps.Register(Ops);
+        RebarStdOps.Register(Ops);
+        StandardsPackOps.Register(Ops);
+        StructExtrasOps.Register(Ops);
+        SheetOutputOps.Register(Ops);
+        CarbonOps.Register(Ops);
+        AdaptiveShapeOps.Register(Ops);
+        CableOps.Register(Ops);
+        PowerOps.Register(Ops);
+        LightingOps.Register(Ops);
+        StairsRailOps.Register(Ops);
+        CurtainWallOps.Register(Ops);
+        SiteOps.Register(Ops);
+        StairsEditOps.Register(Ops);
+        MepSettingsOps.Register(Ops);
+        MepAnalysisOps.Register(Ops);
+        FabricationOps.Register(Ops);
+        WorkshareAdminOps.Register(Ops);
+        ExportExtraOps.Register(Ops);
+        GuardOps.Register(Ops);
     }
 
     public static List<string> OperationNames => Ops.Keys.OrderBy(k => k).ToList();
@@ -143,6 +169,7 @@ internal static class EditEngine
         using (var t = new Transaction(doc, title))
         {
             failures.Start(t);
+            Provenance.Begin(operationId, summary, doc.Application.Username);
 
             for (int i = 0; i < ops.Count; i++)
             {
@@ -174,7 +201,10 @@ internal static class EditEngine
                 if (trialCommit && regenError == null)
                 {
                     if (tracePreview) Audit.Write("preview_trial_commit", new { operationId });
-                    var trial = t.Commit();   // the failures preprocessor sees what a real run would meet
+                    TransactionStatus trial;
+                    InTrialCommit = true;
+                    try { trial = t.Commit(); }   // the failures preprocessor sees what a real run would meet
+                    finally { InTrialCommit = false; }
                     var undone = group.RollBack();
                     bool clean = trial == TransactionStatus.Committed && undone == TransactionStatus.RolledBack;
                     // The trial commit is undone by rolling the group back. If Revit did not report that roll-back, the
@@ -238,6 +268,7 @@ internal static class EditEngine
         }
         finally
         {
+            Provenance.End();
             // Every early return of a dry run (failed operation, regeneration error) leaves the group to roll back here.
             if (group != null)
             {
@@ -275,6 +306,7 @@ internal static class EditEngine
             auditLogged = logged, audit = logged ? null : Audit.Health,
             warnings = ctx.Warnings, revitWarnings = failures.Warnings,
             resolvedByRevit = failures.Resolved.Count > 0 ? failures.Resolved : null,
+            provenance = new { stamped = Provenance.Stamped, notStamped = Provenance.Skipped, operationId },
             note = "Committed as one transaction (one Undo step in Revit: '" + title + "').",
         };
     }

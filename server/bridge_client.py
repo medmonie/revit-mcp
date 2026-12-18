@@ -205,7 +205,7 @@ def several_open(target: Connection) -> str:
 
 
 # Methods that change the model or the central model: one Revit only, a document_id and an operation_id receipt.
-WRITE_METHODS = {"edit", "sync_with_central", "reload_latest", "relinquish", "checkout"}
+WRITE_METHODS = {"edit", "sync_with_central", "reload_latest", "relinquish", "checkout", "local_create"}
 
 # What the add-in answers when a write repeats an operation_id it has not finished or no longer keeps the result of
 # (plugin/Bridge/EditReceipts.cs returns the receipt). None of them is a result; each is refused with its meaning.

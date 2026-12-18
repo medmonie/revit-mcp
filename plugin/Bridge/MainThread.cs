@@ -27,6 +27,8 @@ internal sealed class MainThread : IExternalEventHandler
     private static volatile bool _closing;
 
     public static bool Ready => _event != null && !_closing;
+    /// <summary>True while a bridge request runs on Revit's main thread (the guards then show no dialog: the caller gets the reason).</summary>
+    public static bool InRequest { get; private set; }
     public static int Pending { get { lock (Queue) return Queue.Count; } }
 
     /// <summary>Must be called on Revit's main thread (from IExternalApplication.OnStartup).</summary>
@@ -60,7 +62,9 @@ internal sealed class MainThread : IExternalEventHandler
                 Queue.RemoveFirst();
             }
             ran++;
+            InRequest = true;
             try { item.Work(app); } catch { /* each item reports its own error to its caller */ }
+            finally { InRequest = false; }
         }
         lock (Queue)
         {

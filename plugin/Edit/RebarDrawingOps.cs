@@ -253,7 +253,25 @@ internal static class RebarDrawingOps
         var rows = new List<object>();
         foreach (var id in Ids(p, "ids", 500))
         {
-            if (!(c.Editable(Find.Elem(doc, id)) is IndependentTag tag)) throw new ArgumentException($"Element {id.Value} is not a tag.");
+            var el = c.Editable(Find.Elem(doc, id));
+            if (el is SpatialElementTag st)
+            {
+                // room, space and area tags: only the 2027 'back to the room's reference point' and the head move apply
+                if (!Flag(p, "reset_to_reference", false) && !Has(p, "head")) throw new ArgumentException($"Element {id.Value} is a room / space / area tag: tag_edit takes reset_to_reference (Revit 2027) or head for it.");
+                if (Flag(p, "reset_to_reference", false))
+                {
+#if REVIT2024
+                    throw new InvalidOperationException("reset_to_reference needs Revit 2027 (SpatialElementTag.MoveToReferenceLocation does not exist before).");
+#else
+                    st.MoveToReferenceLocation();
+#endif
+                }
+                if (Has(p, "head")) st.TagHeadPosition = ViewPoint(doc.GetElement(st.OwnerViewId) as View, p["head"], "'head'", st.TagHeadPosition.Z);
+                doc.Regenerate();
+                rows.Add(new { id = id.Value, view = doc.GetElement(st.OwnerViewId)?.Name, head = U.Xyz(st.TagHeadPosition), leader = st.HasLeader, endCondition = (string)null, elbow = (double[])null, text = st.TagText });
+                continue;
+            }
+            if (!(el is IndependentTag tag)) throw new ArgumentException($"Element {id.Value} is not a tag.");
             var view = doc.GetElement(tag.OwnerViewId) as View ?? throw new ArgumentException($"Tag {id.Value} has no view.");
             double z = tag.TagHeadPosition.Z;
             var refs = tag.GetTaggedReferences();
@@ -263,6 +281,18 @@ internal static class RebarDrawingOps
                 var cond = Choice(p, "end_condition", "attached", "attached", "free") == "free" ? LeaderEndCondition.Free : LeaderEndCondition.Attached;
                 if (!tag.CanLeaderEndConditionBeAssigned(cond)) throw new ArgumentException($"Tag {id.Value} cannot have a {cond} leader end.");
                 tag.LeaderEndCondition = cond;
+            }
+            if (Has(p, "leader_start"))
+            {
+                string ls = Choice(p, "leader_start", null, "attached", "free");
+#if REVIT2024
+                throw new InvalidOperationException($"leader_start ({ls}) needs Revit 2027 (IndependentTag.LeaderStartCondition does not exist before).");
+#else
+                var sc = ls == "free" ? LeaderStartCondition.Free : LeaderStartCondition.Attached;
+                if (!tag.HasLeader) tag.HasLeader = true;
+                if (!tag.CanLeaderStartConditionBeAssigned(sc)) throw new ArgumentException($"Tag {id.Value} cannot have a {ls} leader start.");
+                tag.LeaderStartCondition = sc;
+#endif
             }
             if (Has(p, "end"))
             {

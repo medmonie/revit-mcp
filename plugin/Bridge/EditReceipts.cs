@@ -107,11 +107,10 @@ internal static class EditReceipts
             }
         }
 
+        object result;
         try
         {
-            object result = execute(() => { lock (Sync) receipt.State = "running"; });
-            Finish(receipt, NotApplied(result) ? "not_applied" : "completed", result, null);
-            return result;
+            result = execute(() => { lock (Sync) receipt.State = "running"; });
         }
         catch (Exception ex)
         {
@@ -121,11 +120,26 @@ internal static class EditReceipts
             {
                 string error = $"Edit {id} stopped after dispatch. Inspect the model and get_operation_status. {ErrorText(ex)}";
                 Finish(receipt, "outcome_unknown", null, error);
+                Note(method, args, "outcome unknown", ErrorText(ex));
                 lock (Sync) return Snapshot(receipt);
             }
             Finish(receipt, "failed", null, ErrorText(ex));
+            Note(method, args, "failed", ErrorText(ex));
             throw;
         }
+        // Outside the try: once the receipt says completed, nothing may send it back through the catch above, which
+        // would mark it failed (re-runnable) and let a retry with the same operation_id apply the edit a second time.
+        string state = NotApplied(result) ? "not_applied" : "completed";
+        Finish(receipt, state, result, null);
+        Note(method, args, state, null);
+        return result;
+    }
+
+    /// <summary>The activity pane is a display: a failure there never changes what the receipt says.</summary>
+    private static void Note(string method, Obj args, string state, string detail)
+    {
+        try { Activity.Add(Activity.Describe(method, args), state, detail); }
+        catch { /* display only */ }
     }
 
     /// <summary>At the id limit, forget ids whose result expired (or that never ran) more than a day ago: a replay of

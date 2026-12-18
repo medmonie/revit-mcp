@@ -90,8 +90,10 @@ async def single_tool(bridge_file: Path) -> None:
             desc = tools[0].description
             for name in list(catalog.READ_ACTIONS) + list(catalog.EDIT_OPS) + list(catalog.LOCAL_ACTIONS):
                 assert name in desc, f"{name} missing from the tool description"
-            # compact by default: names and parameter names, no summaries (REVIT_MCP_DESCRIPTION=full adds them)
-            assert len(desc) < 35000 and catalog.READ_ACTIONS["takeoff"][0] not in desc and "topic=<name>" in desc, len(desc)
+            # compact by default: names and parameter names, no summaries (REVIT_MCP_DESCRIPTION=full adds them).
+            # Budget raised 35000 -> 40000 in 0.55.0: the default since 0.52.0 is three tools (edit about 27,000 chars); this is
+            # the REVIT_MCP_TOOLS=one fallback.
+            assert len(desc) < 40000 and catalog.READ_ACTIONS["takeoff"][0] not in desc and "topic=<name>" in desc, len(desc)
             print(f"one tool 'revit', description {len(desc)} chars, "
                   f"{len(catalog.READ_ACTIONS)} read actions, {len(catalog.EDIT_OPS)} edit operations")
 
@@ -318,6 +320,43 @@ async def split_tools(bridge_file: Path) -> None:
             print("split mode ok: revit_read refuses edits, revit_edit applies them")
 
 
+async def three_tools(bridge_file: Path) -> None:
+    """REVIT_MCP_TOOLS=three (G46): revit_read changes nothing and says so (readOnlyHint), revit_session takes the
+    actions with effects outside the model, revit_edit the model changes; each refuses the others' actions."""
+    async with stdio_client(server_params(bridge_file, REVIT_MCP_TOOLS="three")) as (read, write):
+        async with ClientSession(read, write) as session:
+            await session.initialize()
+            listed = {t.name: t for t in (await session.list_tools()).tools}
+            assert sorted(listed) == ["revit_edit", "revit_read", "revit_session"], sorted(listed)
+            ra, sa, ea = (listed[n].annotations for n in ("revit_read", "revit_session", "revit_edit"))
+            assert ra.readOnlyHint is True and ra.destructiveHint is False, ra
+            assert sa.readOnlyHint is False and sa.destructiveHint is True, sa
+            assert ea.readOnlyHint is False and ea.destructiveHint is True, ea
+            rd, sd = listed["revit_read"].description, listed["revit_session"].description
+            assert "- takeoff(" in rd and "- show_elements(" not in rd and "- qs_report(" not in rd, "pure read description"
+            assert "- show_elements(" in sd and "- qs_report(" in sd and "- takeoff(" not in sd, "session description"
+            assert parse(await session.call_tool("revit_read", {"action": "ping"}))["bridgeVersion"] == catalog.BRIDGE_VERSION
+            for name in catalog.SESSION_ACTIONS:
+                bad = await session.call_tool("revit_read", {"action": name, "params": {}})
+                assert bad.isError and "revit_session" in bad.content[0].text, (name, bad.content[0].text)
+            bad = await session.call_tool("revit_read", {"action": "edit", "params": {"operations": [{"op": "save"}]}})
+            assert bad.isError, "revit_read must refuse edits"
+            bad = await session.call_tool("revit_session", {"action": "ping"})
+            assert bad.isError and "not a session action" in bad.content[0].text, bad.content[0].text
+            for name, params in (("edit", {"operations": [{"op": "save"}]}), ("excel_to_model", {"path": "C:/x.xlsx"}),
+                                 ("reload_latest", {}), ("level_create", {"elevation": 1})):
+                bad = await session.call_tool("revit_session", {"action": name, "params": params})
+                assert bad.isError and "revit_edit" in bad.content[0].text, (name, bad.content[0].text)
+            close = {"document_id": "fake-session:fake-model", "discard_changes": True}
+            bad = await session.call_tool("revit_session", {"action": "model_close", "params": close})
+            assert bad.isError and "requires revit_edit" in bad.content[0].text, bad.content[0].text
+            assert "sessions" in parse(await session.call_tool("revit_read", {"action": "list_revit_sessions"}))
+            res = await session.call_tool("revit_session", {"action": "cancel", "params": {}})
+            assert not res.isError, res.content[0].text
+            assert parse(await session.call_tool("revit_edit", close))["discardedChanges"] is True
+            print("three tools ok: revit_read read-only, revit_session for session actions, revit_edit for changes")
+
+
 async def lenient_full(bridge_file: Path) -> None:
     """REVIT_MCP_LENIENT_PARAMS=1: an unknown edit parameter is sent and reported afterwards, as before 0.43.2.
     REVIT_MCP_DESCRIPTION=full: the description carries every summary and parameter description."""
@@ -398,10 +437,10 @@ def client_config_regression() -> None:
         assert r.returncode == 0, r.stdout + r.stderr
         for f in (roaming, store):
             cfg = json.loads((f / "claude_desktop_config.json").read_text(encoding="utf-8"))
-            assert cfg["mcpServers"]["revit"] == {"command": r"C:\x\revit-mcp-server.exe"}, cfg
+            assert cfg["mcpServers"]["revit"] == {"command": r"C:\x\revit-mcp-server.exe", "env": {"REVIT_MCP_TOOLS": "three"}}, cfg
         # an existing entry keeps what the user added (env); the old python + server.py arguments go
         cfg = json.loads((v6 / "claude_desktop_config.json").read_text(encoding="utf-8"))
-        assert cfg["mcpServers"]["revit"] == {"command": r"C:\x\revit-mcp-server.exe", "env": {"A": "1"}}, cfg
+        assert cfg["mcpServers"]["revit"] == {"command": r"C:\x\revit-mcp-server.exe", "env": {"A": "1", "REVIT_MCP_TOOLS": "three"}}, cfg
         cfg = json.loads((v6 / "claude_desktop_config.json").read_text(encoding="utf-8"))
         assert cfg["preferences"] == {"k": 2} and cfg["mcpServers"]["sap2000"] == {"command": "s.exe"}, cfg
         import tomllib
@@ -990,6 +1029,7 @@ if __name__ == "__main__":
     with_fake(rollback, FAKE_EDIT="rollback")
     with_fake(postcommit, FAKE_EDIT="postcommit")
     with_fake(split_tools)
+    with_fake(three_tools)
     with_fake(old_addin, FAKE_PROTOCOL="2")
     with_fake(old_addin, FAKE_PROTOCOL="3")
     with_fake(switched_document, FAKE_EDIT_DOCUMENT="other-model")

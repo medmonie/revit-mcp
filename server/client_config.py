@@ -11,6 +11,8 @@ Claude Desktop: %APPDATA%\\Claude\\claude_desktop_config.json, for the Microsoft
 %LOCALAPPDATA%\\Packages\\Claude_*\\LocalCache\\Roaming\\Claude\\claude_desktop_config.json when that folder exists, and
 for Claude Desktop 6.x %LOCALAPPDATA%\\Claude-Data\\claude_*\\claude_desktop_config.json (the file 6.x reads; it holds other
 settings too, which are kept). The file is created when Claude Desktop is installed but has never been started.
+Claude Desktop's entry gets REVIT_MCP_TOOLS = "three" (revit_read marked read-only, revit_session, revit_edit) unless
+the entry already chooses a tool surface (REVIT_MCP_TOOLS or REVIT_MCP_SPLIT); set REVIT_MCP_TOOLS = "one" to go back.
 Codex: %CODEX_HOME%\\config.toml, else ~/.codex/config.toml; the result is checked as TOML before it is kept. The ChatGPT
 desktop app reads the same file (OpenAI: "The ChatGPT desktop app, Codex CLI, and IDE extension share this
 configuration"), so this one entry serves both. It sets tool_timeout_sec: Codex / ChatGPT stop a tool call after 60 s by
@@ -107,12 +109,14 @@ def _atomic_write(path: Path, text: str) -> None:
         temporary.unlink(missing_ok=True)
 
 
-def _json_client(path: Path, exe: str | None, *, timeout: tuple[str, int] | None = None, default_split: bool = False) -> str:
+def _json_client(path: Path, exe: str | None, *, timeout: tuple[str, int] | None = None, default_split: bool = False,
+                 default_tools: str | None = None) -> str:
     """Add, update or remove mcpServers.revit in a JSON settings file (Claude Desktop, Gemini CLI, Antigravity).
 
     timeout: (key, value) the entry is given; a longer value the user set is kept, and for timeoutSeconds a negative
     one too (Antigravity reads it as no limit). default_split: the entry's env gets REVIT_MCP_SPLIT = "1" unless it
-    already sets that variable.
+    already sets that variable. default_tools: the entry's env gets REVIT_MCP_TOOLS = default_tools unless it already
+    chooses a tool surface (REVIT_MCP_TOOLS or REVIT_MCP_SPLIT).
     """
     text = path.read_text(encoding="utf-8-sig") if path.exists() else ""
     try:
@@ -145,12 +149,15 @@ def _json_client(path: Path, exe: str | None, *, timeout: tuple[str, int] | None
                       and (current >= value or (key == "timeoutSeconds" and current < 0)))
             if not longer:
                 updated[key] = value
-        if default_split:
+        if default_split or default_tools:
             prev_env = updated.get("env")
             if prev_env is not None and not isinstance(prev_env, dict):
                 raise RuntimeError('the existing "revit.env" entry is not an object; fix it or add the entry by hand')
             env_map = dict(prev_env or {})
-            env_map.setdefault("REVIT_MCP_SPLIT", "1")
+            if default_split:
+                env_map.setdefault("REVIT_MCP_SPLIT", "1")
+            if default_tools and "REVIT_MCP_TOOLS" not in env_map and "REVIT_MCP_SPLIT" not in env_map:
+                env_map["REVIT_MCP_TOOLS"] = default_tools
             updated["env"] = env_map
         if previous == updated:
             return "already configured"
@@ -165,7 +172,7 @@ def _json_client(path: Path, exe: str | None, *, timeout: tuple[str, int] | None
 
 
 def _claude(path: Path, exe: str | None) -> str:
-    return _json_client(path, exe)
+    return _json_client(path, exe, default_tools="three")
 
 
 def codex_entry(exe: str, env_vars: dict[str, str] | None = None) -> list[str]:

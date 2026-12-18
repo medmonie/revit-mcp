@@ -2,6 +2,176 @@
 
 
 
+## 2026-12-18 · Versions 0.61.0 to 0.67.0 (gap report build 3: G11 to G15, G38, G40, G44, G45, G48; G23 and G27 completed)
+
+| Change | Where | Test |
+|---|---|---|
+| routing_preferences, mep_settings reads; routing_preference_set, mep_sizes_set, pipe_segment_create, fluid_set (G11, G12) | plugin/Read/MepSettingsRead.cs, plugin/Edit/MepSettingsOps.cs | live_v067 part B |
+| mep_size_calc (2027 SizingCalculator), mep_network, mep_analytical_systems reads; analytical_system_create, zone_equipment_create, systems_analysis_report, hvac_loads_report (2027) (G13, G14) | plugin/Read/MepAnalysisRead.cs, plugin/Edit/MepAnalysisOps.cs | live_v067 part B |
+| fabrication_info read; fabrication_config_set, fabrication_convert, fabrication_part_place, fabrication_hanger_place (G15) | plugin/Read/FabricationRead.cs, plugin/Edit/FabricationOps.cs | live_v067 part B (refusals; no configuration installed on the test PC) |
+| worksharing_enable (deferred: EnableWorksharing needs no open transaction), workset_rename, workset_delete (in the batch: DeleteWorkset needs an open transaction), local_create action (G38) | plugin/Edit/WorkshareAdminOps.cs, plugin/Edit/WorkshareActions.cs | live_v067 part A |
+| export_obj, export_stl, export_sat, export_dwfx, export_dxf (G40) | plugin/Edit/ExportExtraOps.cs | live_v067 part A |
+| toposolid_import from LandXML or a points file, shared or internal coordinates (G23 completed) | plugin/Edit/SiteOps.cs | live_v067 part A (shared transform direction checked against a set project position) |
+| Quality gates guard_set / guard_status on DocumentSynchronizingWithCentral, DocumentSaving, DocumentSavingAs; each deferred write re-reads guards.json so several guard_set in one batch all stay (G44) | plugin/Core/Guards.cs, plugin/Edit/GuardOps.cs | live_v067 part A (save_as blocked by the gate, no file written) |
+| MCP Activity dockable pane, ribbon button, 2027 canvas context menu; MainThread.InRequest suppresses gate dialogs during MCP calls (G45) | plugin/Bridge/Activity.cs, plugin/App.cs, plugin/Bridge/MainThread.cs | live_v067 part A (activity lines) |
+| Seven MCP resources and eight prompts (G48) | server/mcp_extras.py | live_v067 part A, stdio_protocol_test |
+| viewport_align and annotation_align on Revit 2024; schedules aligned by their box on both years (G27 completed) | plugin/Edit/SheetOutputOps.cs | live_v067 part A |
+
+Live test fixes: workset_delete moved into the batch; guard_set reads the file when it writes; local_create names a file
+that is not a Revit model; duct sizes report nominal only; guard_status run lists active gates only; mep_size_calc passes the shape's duct sizes for a fixed side.
+Live: Revit 2024 79/79, Revit 2027 79/79.
+
+## 2026-12-14 · Version 0.60.0 (home runs, tick marks, run size changes)
+
+| Change | Where | Test |
+|---|---|---|
+| wire_create home_run (Wire.Create with a null end connector, tried per plan height in a sub-transaction); wire_set (tick marks by label found by trying values in a rolled-back sub-transaction, conductors, type, wiring) | plugin/Edit/ElectricalExtraOps.cs | live_v060 |
+| electrical_wires homeRun, tickMarks | plugin/Read/ElectricalExtraRead.cs | live_v060 |
+| mep_route size_changes (split points, downstream sizes, NewTransitionFitting) | plugin/Edit/MepOps.cs | live_v060 |
+| Catalogue, BRIDGE_VERSION 0.60.0, README (Version 0.60, 326 edit operations) | server/catalog.py, README.md, docs/ACTIONS.md, plugin/BridgeInfo.cs | smoke_test ALL OK; stdio passed; op_keys_check 0 missing |
+| Live tested: Revit 2024 21/21, Revit 2027 21/21 | tests/live_v060.py, run_live_v060.bat | |
+
+## 2026-12-14 · Version 0.59.0 (stairs editing)
+
+| Change | Where | Test |
+|---|---|---|
+| stairs_detail read (stairs, runs, landings; stairs, run and landing types) | plugin/Read/StairsDetailRead.cs; Registry | live_v059 |
+| stairs_set (deferred StairsEditScope, all or nothing), stairs_type_set, stairs_run_type_set, stairs_landing_type_set | plugin/Edit/StairsEditOps.cs; EditEngine registers it | Compiled 2024 / 2027 0 errors; live_v059 |
+| Catalogue, BRIDGE_VERSION 0.59.0, README (Version 0.59, 114 reads, 325 edit operations) | server/catalog.py, README.md, docs/ACTIONS.md, plugin/BridgeInfo.cs | smoke_test ALL OK; stdio passed; op_keys_check 0 missing |
+| Live tested: Revit 2024 28/28, Revit 2027 28/28 | tests/live_v059.py, run_live_v059.bat | |
+
+## 2026-12-14 · Version 0.58.0 (phase 25 site and topography, gap G23)
+
+| Change | Where | Test |
+|---|---|---|
+| site_topography read (toposolids, types and contours, topography surfaces and links, 2027 intersections and settings) | plugin/Read/SiteRead.cs; Registry | live_v058 |
+| toposolid_contours_set, toposolid_split, toposolid_simplify, toposolid_from_surface, toposolid_excavate (2027), toposolid_settings_set (2027), topography_link_reload | plugin/Edit/SiteOps.cs; EditEngine registers it | Compiled 2024 / 2027 0 errors; live_v058 |
+| Catalogue, BRIDGE_VERSION 0.58.0, README (Version 0.58, 113 reads, 321 edit operations) | server/catalog.py, README.md, docs/ACTIONS.md, plugin/BridgeInfo.cs | smoke_test ALL OK; stdio passed; op_keys_check 0 missing |
+| Live tested: Revit 2024 19/19, Revit 2027 23/23 | tests/live_v058.py, run_live_v058.bat | |
+
+## 2026-12-14 · Version 0.57.0 (phase 25 curtain panels, mullions, wall layers, face walls, gaps G21, G22)
+
+| Change | Where | Test |
+|---|---|---|
+| curtain_layout (host panels reported as walls via Panel.FindHostPanel), wall_layers | plugin/Read/CurtainWallRead.cs; Registry | live_v057 |
+| curtain_panel_set, mullion_set (corner type refusal), wall_layers_set (layer and priority range refused, not clamped), face_wall_create | plugin/Edit/CurtainWallOps.cs; EditEngine | Compiled 2024 / 2027 0 errors; live_v057 |
+| Live tested: Revit 2024 17/17, Revit 2027 17/17 | tests/live_v057.py, run_live_v057.bat | |
+
+## 2026-12-14 · Version 0.56.0 (phase 25 railings, multistorey stairs, stairs paths, gap G20)
+
+| Change | Where | Test |
+|---|---|---|
+| stairs_railings read; rail heights null where the type has no such rail | plugin/Read/StairsRailRead.cs; Registry | live_v056 |
+| multistory_stairs_create / _set, stairs_path_create (if_exists, down text needs automatic up / down), stairs_path_type_set, railing_type_set, rail_type_set (supports need a support family), railing_set | plugin/Edit/StairsRailOps.cs; EditEngine | Compiled 2024 / 2027 0 errors; live_v056 |
+| Live tested: Revit 2024 23/23, Revit 2027 23/23 | tests/live_v056.py, run_live_v056.bat | |
+
+## 2026-12-14 · Version 0.55.0 (phase 25 lighting and area / volume settings, gaps G19, G24)
+
+| Change | Where | Test |
+|---|---|---|
+| lighting, area_volume_settings reads | plugin/Read/LightingRead.cs; Registry | live_v055 |
+| light_group_set, light_view_set, light_type_set, area_volume_settings_set (result note on placed rooms keeping their old area), spatial_recenter (2027) | plugin/Edit/LightingOps.cs; EditEngine | Compiled 2024 / 2027 0 errors; live_v055 |
+| Single-tool description budget 35000 to 40000 | tests/smoke_test.py | smoke_test ALL OK |
+| Live tested: Revit 2024 29/29; Revit 2027 13/13 settings part and 17/17 lighting part (lighting from the run before the last area / volume change, code unchanged) | tests/live_v055.py, run_live_v055.bat | |
+
+## 2026-12-14 · Version 0.54.0 (phase 25 electrical analytical model, gap G18)
+
+| Change | Where | Test |
+|---|---|---|
+| power_distribution read | plugin/Read/PowerRead.cs; Registry | live_v054 |
+| power_node_create, power_node_connect, area_load_type_create (power factor before density), area_load_boundary_create, area_load_create; refusals carry Revit's message and both nodes' state | plugin/Edit/PowerOps.cs; EditEngine | Compiled 2024 / 2027 0 errors; live_v054 |
+| Fix: voltage types in volts (AddVoltageType, ActualValue) | plugin/Edit/ElectricalExtraOps.cs, plugin/Read/ElectricalExtraRead.cs | live_v054 (400 V stored and read back) |
+| Live tested: Revit 2024 25/25, Revit 2027 29/29 | tests/live_v054.py, run_live_v054.bat | |
+
+## 2026-12-14 · Version 0.53.0 (phase 25 cable types and circuit naming, gaps G16, G17)
+
+| Change | Where | Test |
+|---|---|---|
+| cable_standards (2027), circuit_naming_schemes reads | plugin/Read/CableRead.cs; Registry | live_v053 |
+| cable_standards_create, circuit_cable_set (2027), circuit_naming_scheme_set | plugin/Edit/CableOps.cs; EditEngine | Compiled 2024 / 2027 0 errors; live_v053 |
+| Live tested: Revit 2024 17/17, Revit 2027 28/28 | tests/live_v053.py, run_live_v053.bat | |
+
+## 2026-12-13 · Version 0.52.0 (phase 24 three-tool surface, gap G46)
+
+| Change | Where | Test |
+|---|---|---|
+| SESSION_READ_ACTIONS, SESSION_LOCAL_ACTIONS, SESSION_ACTIONS; tool_description modes pure and session; BRIDGE_VERSION 0.52.0 | server/catalog.py | smoke_test three_tools |
+| _dispatch allow_session (refusals name the right tool), annotations PURE_READ / SESSION_TOOL / EDIT_TOOL, tool_mode() from REVIT_MCP_TOOLS / REVIT_MCP_SPLIT, revit_read / revit_session / revit_edit registration | server/server.py | stdio_protocol_test passed; live_v052 |
+| Claude Desktop config gets REVIT_MCP_TOOLS=three unless already set | server/client_config.py, tools/write_client_configs.py | smoke_test client configs |
+| Version 0.52.0, README note | plugin/BridgeInfo.cs, README.md, docs/ACTIONS.md | Compiled 2024 / 2027 0 errors; gen_docs OK; op_keys_check 0 missing |
+| Live tested: Revit 2024 18/18, Revit 2027 18/18 ALL CHECKS OK | tests/live_v052.py, run_live_v052.bat | |
+
+## 2026-12-13 · Version 0.51.0 (phase 24 adaptive components and DirectShape, gaps G34, G35)
+
+| Change | Where | Test |
+|---|---|---|
+| adaptive_family_create (adaptive template, MakeAdaptivePoint placement points, CurveByPoints, NewExtrusionForm / NewFormByCap; built after the commit, saved, loaded), adaptive_place (CreateAdaptiveComponentInstance, placement point positions, point count checked), directshape_create (ShapeImporter or TessellatedShapeBuilder; DirectShapeType + DirectShapeLibrary instances at points; scale) | plugin/Edit/AdaptiveShapeOps.cs; EditEngine registers it | Compiled 2024 / 2027 0 errors 0 warnings; live_v051 |
+| Catalogue entries, BRIDGE_VERSION 0.51.0, README (Version 0.51, 104 reads, 290 edit operations) | server/catalog.py, README.md, docs/ACTIONS.md | smoke_test ALL OK; stdio passed; op_keys_check 0 missing |
+| Live-test finding: ShapeImporter read an ASCII STL's units as centimetres in both years; directshape_create gained scale (an engineer-given factor on the file's geometry) and reports firstBox | AdaptiveShapeOps.cs, catalog | live_v051 |
+| Live tested: Revit 2024 26/26, Revit 2027 26/26 ALL CHECKS OK | tests/live_v051.py | |
+
+## 2026-12-13 · Version 0.50.0 (phase 24 provenance and carbon data, gaps G32, G33)
+
+| Change | Where | Test |
+|---|---|---|
+| Provenance schema (Public read, Vendor LOCAL write), stamp and read helpers, optional dynamic model updater (addition + any change, all elements and types), registered at start-up | plugin/Core/Provenance.cs; App.cs | Compiled 2024 / 2027 0 errors 0 warnings; live_v050 |
+| EditEngine opens / closes the MCP batch for the updater; edit result gives provenance {stamped, notStamped, operationId} | plugin/Edit/EditEngine.cs | same |
+| provenance, material_carbon (2027), extended_properties (2027) | plugin/Read/ProvenanceRead.cs; Registry | same |
+| material_carbon_set, shared_parameter_file_write (2027; refused on 2024) | plugin/Edit/CarbonOps.cs; EditEngine registers it | same |
+| Catalogue entries, BRIDGE_VERSION 0.50.0, README (Version 0.50, 104 reads, 287 edit operations) | server/catalog.py, README.md, docs/ACTIONS.md | smoke_test ALL OK; op_keys_check 0 missing |
+| Live-test fix: Revit 2027 exposes no carbon coefficient parameter on the asset or the material and EmbodiedCarbonAsset has no setters, so material_carbon_set now assigns an existing asset (asset / from_material), creates an empty named one (new_asset) or removes it, stores source text (MATERIAL_ASSET_PARAM_SOURCE), and refuses coefficient / unit with the reason | CarbonOps.cs, ProvenanceRead.cs, catalog | live_v050 2027 |
+| Live-test fix: GetEmbodiedCarbonAsset answers for every property set; carbon assets are now the ones a material uses or that carry CARBON_MATERIAL_PARAM_CATEGORY_NAME | CarbonOps.cs | live_v050 2027 |
+| Live-test fix: the updater does not report a material whose carbon asset id changed; Provenance.Touch stamps it inside the batch (the updater then skips it) | Provenance.cs, CarbonOps.cs | live_v050 2027 |
+| Live tested: Revit 2024 16/16, Revit 2027 25/25 ALL CHECKS OK | tests/live_v050.py | |
+
+## 2026-12-13 · Version 0.49.0 (phase 24 sheets and output, gaps G25 to G28)
+
+| Change | Where | Test |
+|---|---|---|
+| sheet_set_create, export_setup_create, print_setting_create, print, image_place, draw_order, viewport_align (2027), annotation_align (2027) | plugin/Edit/SheetOutputOps.cs; EditEngine registers it | Compiled 2024 / 2027 0 errors 0 warnings; live_v049 |
+| output_setups | plugin/Read/SheetOutputRead.cs; Registry | same |
+| export_pdf / export_dwg setup; ExportOps.Views shared | plugin/Edit/ExportOps.cs | same |
+| tag_edit leader_start, reset_to_reference (2027) | plugin/Edit/RebarDrawingOps.cs | same |
+| Catalogue entries, BRIDGE_VERSION 0.49.0, README (Version 0.49, 101 reads, 285 edit operations) | server/catalog.py, README.md, docs/ACTIONS.md | smoke_test ALL OK; stdio test passed; op_keys_check 0 missing |
+| Live-test fixes: viewport_place refuses a view Revit will not place (analytical plan) instead of a NullReferenceException; sheet sets set PrintRange.Select first; a DWG setup refuses version (export_dwg takes it) | ViewOps.cs, SheetOutputOps.cs | live_v049 |
+| print refuses virtual printers (PrintManager.IsVirtual, or PDF / XPS / OneNote / Fax in the name): Microsoft Print to PDF ignored PrintToFileName and opened its own Save dialog, which blocked Revit; Revit also refuses PrintToFile = false on it. PDF goes through export_pdf | SheetOutputOps.cs, catalog | live_v049 |
+| viewport_align refuses a crop region anchor (centre, corners) on a view with its crop off, with the fix (Revit: "The given value of viewAnchor cannot be applied") | SheetOutputOps.cs, catalog | live_v049 |
+| Live test live_v049: ALL CHECKS OK in Revit 2024 (32) and Revit 2027 (36), scratch projects closed unsaved | tests/live_v049.py | 2024: 2027 refusals checked; 2027: viewport_align, annotation_align, leader_start |
+
+## 2026-12-13 · Version 0.48.0 (phase 24 structural extras, gaps G8 to G10)
+
+| Change | Where | Test |
+|---|---|---|
+| rebar_constraint_set, analytical_link_create, analytical_link_type_set, analytical_opening_create, load_usage_create, load_nature_create, steel_coping_set | plugin/Edit/StructExtrasOps.cs; EditEngine registers it | Compiled 2024 / 2027 0 errors 0 warnings; live_v048 ALL CHECKS OK (37) in Revit 2024 and 2027 |
+| rebar_constraints, analytical_links | plugin/Read/StructExtrasRead.cs; Registry | same |
+| load_combination_create usages; list_loads usages and natures | plugin/Edit/AnalysisOps.cs, plugin/Read/AnalysisRead.cs | same |
+| Catalogue entries, BRIDGE_VERSION 0.48.0, README (Version 0.48, 100 reads, 277 edit operations) | server/catalog.py, README.md, docs/ACTIONS.md | smoke_test ALL OK; stdio test passed; op_keys_check 0 missing, 0 blind |
+
+## 2026-12-13 · Version 0.47.0 (phase 24 template standards, gaps G7, G29 to G31)
+
+| Change | Where | Test |
+|---|---|---|
+| rebar_standards_create, rebar_cover_set | plugin/Edit/RebarStdOps.cs (shapes: RebarShapeDefinitionBySegments; 2024 Create with hook angles, 2027 with RebarShapeTerminationsData) | Compiled 2024 / 2027 0 errors 0 warnings; live_v047 ALL CHECKS OK (30) in Revit 2024 and 2027 |
+| units_set, object_style_set, line_pattern_create, phase_filter_create, selection_set_create | plugin/Edit/StandardsPackOps.cs | same |
+| filter_apply looks up FilterElement (rule filters and selection sets) | plugin/Edit/DocOps.cs | same |
+| Catalogue group "Template standards", BRIDGE_VERSION 0.47.0, README (Version 0.47, 270 edit operations) | server/catalog.py, README.md, docs/ACTIONS.md | smoke_test ALL OK; op_keys_check 0 missing |
+
+## 2026-12-13 · Version 0.46.0 (phase 24 coordination views, gaps G1 to G6)
+
+| Change | Where | Test |
+|---|---|---|
+| view_3d_set, view_temporary, view_visibility_set, workset_default_visibility_set, analysis_display(_clear), site_location_set | plugin/Edit/CoordViewOps.cs; EditEngine registers it | Compiled 2024 and 2027 (0 errors, 0 warnings); live_v046 ALL CHECKS OK (34) in Revit 2024 and 2027 |
+| view_3d_info, view_visibility_info, canvas_markers, canvas_markers_clear | plugin/Read/CoordViewRead.cs; Registry; not batchable (DocumentActions) | same |
+| show_elements outline / margin | plugin/Read/ElementRead.cs | same |
+| Catalogue group "Coordination views" (read and edit), BRIDGE_VERSION 0.46.0, README rows and counts | server/catalog.py, README.md, docs/ACTIONS.md | smoke_test ALL OK; stdio_protocol_test passed; op_keys_check 0 missing |
+| ElementId.IntegerValue -> Value | plugin/Edit/ExportOps.cs | 2024 build warning gone |
+
+analysis_display on faces: Revit's AddSpatialFieldPrimitive refuses a face not drawn in the view (found live: the floor was
+temporarily hidden); hidden faces are skipped, an element with none visible is refused with the reason.
+
+API check added to the method: a member in RevitAPI.xml is not necessarily public. The 2027.4 reference DLLs hold
+about 1,100 documented methods that are internal (2024.3: about 700); check the DLL metadata before planning a feature.
+
 ## 2026-12-08 · Version 0.43.3 (Gemini CLI / Antigravity; fixes taken from Gemini's audit of 0.43.2)
 
 Each item of Gemini's audit and its decision: docs/0.43.3-AUDIT-CHANGES.md. Not built; add-in changes read, not run.

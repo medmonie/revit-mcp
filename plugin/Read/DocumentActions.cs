@@ -240,7 +240,7 @@ internal static class DocumentActions
     // ---------------------------------------------------------------- reads over several models
 
     private static readonly HashSet<string> NotBatchable = new HashSet<string>(StringComparer.Ordinal)
-    { "ping", "list_documents", "model_files", "model_open", "model_new", "model_close", "batch_read", "get_selection", "show_elements", "list_actions", "help", "get_edit_permission", "get_operation_status", "cancel", "describe_api", "pick", "watch_start", "watch_changes", "watch_stop", "preview_show", "preview_clear", "revit_addins" };
+    { "ping", "list_documents", "model_files", "model_open", "model_new", "model_close", "batch_read", "get_selection", "show_elements", "list_actions", "help", "get_edit_permission", "get_operation_status", "cancel", "describe_api", "pick", "watch_start", "watch_changes", "watch_stop", "preview_show", "preview_clear", "canvas_markers", "canvas_markers_clear", "revit_addins" };
 
     public static object BatchRead(Rc rc, Obj p)
     {

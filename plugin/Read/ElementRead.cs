@@ -153,6 +153,18 @@ internal static class ElementRead
         var ids = Ids(p, "ids", 2000).Where(id => doc.GetElement(id) != null).ToList();
         if (ids.Count == 0) throw new ArgumentException("None of those ids exist in this model.");
         if (Flag(p, "select", true)) rc.UiDoc.Selection.SetElementIds(ids);
+        bool outline = Flag(p, "outline", false);
+        if (!outline && Has(p, "margin")) throw new ArgumentException("margin goes with outline: true.");
+        if (outline)
+        {
+            // Revit's ShowElementsWithOutline is not public in the 2027 API, so the box around the elements (plus margin)
+            // is zoomed and centred in the active view's window instead.
+            var box = CoordViewOps.BoxAround(doc, ids, U.Len(p, "margin", 0));
+            var uv = rc.UiDoc.GetOpenUIViews().FirstOrDefault(x => x.ViewId == rc.UiDoc.ActiveView.Id)
+                     ?? throw new InvalidOperationException("The active view has no open window.");
+            uv.ZoomAndCenterRectangle(box.Min, box.Max);
+            return new { shown = ids.Count, outline = CoordViewOps.BoxOut(box) };
+        }
         if (Flag(p, "zoom", true)) rc.UiDoc.ShowElements(ids);
         return new { shown = ids.Count };
     }

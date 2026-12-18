@@ -149,6 +149,8 @@ internal static class AnalysisRead
         return new
         {
             model = doc.Title, units = U.Name, loadCases = cases, combinations = combos,
+            natures = new FilteredElementCollector(doc).OfClass(typeof(LoadNature)).Select(x => x.Name).OrderBy(x => x).ToList(),
+            usages = new FilteredElementCollector(doc).OfClass(typeof(LoadUsage)).Select(x => x.Name).OrderBy(x => x).ToList(),
             loads = new { count = loads.Count, byCase = loads.GroupBy(x => (string)x["case"] ?? "?").Select(g => new { loadCase = g.Key, count = g.Count() }).ToList(), items = loads.Take(limit).ToList() },
             note = "Forces in kN, line loads kN/m, area loads kN/m2, moments kN·m, as entered in Revit (global axes unless OrientTo says otherwise). Read only: no load is derived.",
         };

@@ -22,6 +22,14 @@ public class App : IExternalApplication
             return Result.Succeeded;   // never stop Revit from starting
         }
 
+        try { Provenance.Register(application.ActiveAddInId); }
+        catch (Exception ex) { Audit.Write("provenance_not_registered", new { error = ex.Message }); }   // edits still work, unstamped
+
+        try { Guards.Register(application); }
+        catch (Exception ex) { Audit.Write("guards_not_registered", new { error = ex.Message }); }
+        try { Activity.Register(application); }
+        catch (Exception ex) { Audit.Write("activity_pane_not_registered", new { error = ex.Message }); }
+
         try
         {
             string dll = typeof(App).Assembly.Location;
@@ -32,6 +40,8 @@ public class App : IExternalApplication
                 "Allow the AI assistant (Claude, Codex, Gemini ...) to edit for the rest of this Revit session without the one-time dialog.");
             Button(panel, dll, "McpRevoke", "Stop\nEditing", typeof(RevokeCommand),
                 "Withdraw the edit permission; the next edit request asks again. Reading keeps working.");
+            Button(panel, dll, "McpActivity", "MCP\nActivity", typeof(ActivityCommand),
+                "Show or hide the MCP Activity pane: what the AI assistant did in this session, newest first.");
         }
         catch { /* the buttons are a convenience; the bridge works without them */ }
         return Result.Succeeded;

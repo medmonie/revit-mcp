@@ -135,7 +135,7 @@ internal static class ViewOps
         };
         var view = ViewSection.CreateSection(doc, FamilyType(doc, ViewFamily.Section).Id, sectionBox);
         Name(view, Str(p, "name"));
-        if (Has(p, "scale")) view.Scale = Int(p, "scale", 100, 1, 10000);
+        if (Has(p, "scale")) view.Scale = IntStrict(p, "scale", 100, 1, 10000);
         string template = TemplatePlaneOps.ApplyTypeDefault(view);
         return new
         {
@@ -151,7 +151,7 @@ internal static class ViewOps
         var plan = Find.ViewOrActive(doc, p, "plan") as ViewPlan
                    ?? throw new ArgumentException("elevation_create needs a plan view: give 'plan' or make a plan view active.");
         var at = U.NeedPt(p, "point");
-        int scale = Int(p, "scale", 100, 1, 10000);
+        int scale = IntStrict(p, "scale", 100, 1, 10000);
         var wanted = Has(p, "directions") ? StrList(p, "directions", 4).Select(x => x.Trim().ToLowerInvariant()).ToList()
                                           : new List<string> { "north", "east", "south", "west" };
         foreach (var w in wanted)
@@ -222,7 +222,8 @@ internal static class ViewOps
         }
         if (!Viewport.CanAddViewToSheet(doc, sheet.Id, view.Id))
             throw new InvalidOperationException($"View '{view.Name}' cannot be placed on sheet {sheet.SheetNumber} (it may already be on a sheet).");
-        var vp = Viewport.Create(doc, sheet.Id, view.Id, at);
+        var vp = Viewport.Create(doc, sheet.Id, view.Id, at)
+            ?? throw new InvalidOperationException($"Revit did not place view '{view.Name}' on sheet {sheet.SheetNumber} (Viewport.Create gave nothing; analytical and some system views cannot go on sheets).");
         return new { id = vp.Id.Value, sheet = sheet.SheetNumber, view = view.Name };
     }
 
@@ -289,8 +290,17 @@ internal static class ViewOps
         ElementId type = Has(p, "type")
             ? Find.TypeOf(doc, Str(p, "type"), null, typeof(TextNoteType)).Id
             : doc.GetDefaultElementTypeId(ElementTypeGroup.TextNoteType);
-        var note = TextNote.Create(doc, view.Id, U.NeedPt(p, "position"), NeedStr(p, "text"), type);
-        return new { id = note.Id.Value, view = view.Name };
+        double z = view.GenLevel?.ProjectElevation ?? 0;
+        var opt = new TextNoteOptions(type);
+        if (Dbl(p, "rotation") is double rot) opt.Rotation = U.Rad(rot);
+        var note = Dbl(p, "width") is double w
+            ? TextNote.Create(doc, view.Id, U.NeedPt(p, "position", z), U.In(w), NeedStr(p, "text"), opt)
+            : TextNote.Create(doc, view.Id, U.NeedPt(p, "position", z), NeedStr(p, "text"), opt);
+        var q = new Obj(p); q.Remove("width");   // width was set at creation (and checked by Revit)
+        AnnotationExtraOps.Layout(note, q);
+        int leaders = AnnotationExtraOps.AddLeaders(note, p, z);
+        var formatted = AnnotationExtraOps.Format(note, p);
+        return new { id = note.Id.Value, view = view.Name, type = note.TextNoteType?.Name, leaders, formatted };
     }
 
     private static object ModelLinesCreate(EditContext c, Obj p)

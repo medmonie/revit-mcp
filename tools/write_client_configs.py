@@ -11,7 +11,7 @@ import client_config  # noqa: E402 - the timeouts the installer writes, so the s
 def main() -> None:
     command = str(ROOT / "server" / ".venv" / "Scripts" / "python.exe")
     server = str(ROOT / "server" / "server.py")
-    claude = {"mcpServers": {"revit": {"command": command, "args": [server]}}}
+    claude = {"mcpServers": {"revit": {"command": command, "args": [server], "env": {"REVIT_MCP_TOOLS": "three"}}}}
     (ROOT / "claude_config_snippet.json").write_text(json.dumps(claude, indent=2) + "\n", encoding="utf-8")
     codex = (
         "[mcp_servers.revit]\n"

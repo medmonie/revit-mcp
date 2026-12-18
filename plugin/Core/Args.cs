@@ -103,6 +103,18 @@ internal static class Args
         return (int)Math.Max(min, Math.Min(max, d.Value));
     }
 
+    /// <summary>Like Int, but a value outside min..max is refused instead of moved to the nearest bound. For edit
+    /// parameters, where a clamped value builds or targets something other than what was asked (slot -1 became slot 1,
+    /// count 500 became 200). Int keeps clamping for read limits, where results report what was used.</summary>
+    public static int IntStrict(Obj p, string name, int dflt, int min, int max)
+    {
+        double? d = Dbl(p, name);
+        if (d == null) return dflt;
+        if (d.Value != Math.Truncate(d.Value)) throw new ArgumentException($"Parameter '{name}' must be a whole number.");
+        if (d.Value < min || d.Value > max) throw new ArgumentException($"Parameter '{name}' must be between {min} and {max}; got {d.Value.ToString(CultureInfo.InvariantCulture)}.");
+        return (int)d.Value;
+    }
+
     public static bool? Bool(Obj p, string name)
     {
         if (!TryGet(p, name, out var v)) return null;

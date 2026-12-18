@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import os
 
-BRIDGE_VERSION = "0.44.0"   # keep plugin/BridgeInfo.cs in step; the tests check it
+BRIDGE_VERSION = "0.67.1"   # keep plugin/BridgeInfo.cs in step; the tests check it
 
 Entry = tuple[str, dict[str, str]]
 Group = dict[str, Entry]
@@ -58,6 +58,7 @@ READ_GROUPS: dict[str, Group] = {
         "list_views": ("Views (not templates, not sheets): name, type, level, scale.",
                        {"type?": "e.g. FloorPlan, EngineeringPlan, ThreeD, Section, Elevation, Schedule, DraftingView", "limit?": "default 200"}),
         "list_sheets": ("Sheets: number, name, the views, schedules and panel schedules placed on them.", {"limit?": "default 500"}),
+        "output_setups": ("Saved sheet sets (their views), PDF and DWG export setups (their options) and print settings, and the printer Revit has selected.", {}),
         "count_by_category": ("Number of model elements per category, largest first.",
                               {"view?": "only elements visible in this view (a host view, also with link)", "include_annotation?": "default false",
                                "link?": LINK["link?"]}),
@@ -83,7 +84,22 @@ READ_GROUPS: dict[str, Group] = {
                         {"id": "element id (in the link when link is given)", "include_type?": "default true", **LINK}),
         "get_selection": ("The elements the user has selected in Revit.", {"params?": "parameter names to include", "limit?": "default 200"}),
         "show_elements": ("Select elements in Revit and zoom to them (changes only what the user sees, not the model).",
-                          {"ids": IDS, "select?": "default true", "zoom?": "default true"}),
+                          {"ids": IDS, "select?": "default true", "zoom?": "default true",
+                           "outline?": "default false: zoom and centre the box around the elements (plus margin) in the active view, instead of zoom",
+                           "margin?": "with outline: added on every side of the elements' box"}),
+    },
+    "Coordination views": {
+        "view_3d_info": ("A 3D view's state: section box (on / off, min, max), camera (eye, forward, up), perspective, locked, "
+                         "temporary hide / isolate, view template.", {"view?": "3D view name or id; default: the active view"}),
+        "view_visibility_info": ("Workset visibility (in this view, the default 'visible in all views', open) and Revit link display "
+                                 "(by host view, by linked view, custom; set on the instance or the type) for one view or view template.",
+                                 {"view?": "view or view template name or id; default: the active view"}),
+        "canvas_markers": ("Put clickable-looking image markers in a view at points (Revit in-canvas controls). Session graphics only: "
+                           "not saved, not undoable, not part of the model; gone when the model closes.",
+                           {"points": "list of " + XYZ, "view?": VIEW,
+                            "image?": "full path of a .bmp / .png marker image; default: a blue dot",
+                            "tooltip?": "text shown on hover (Revit 2027)"}),
+        "canvas_markers_clear": ("Remove every in-canvas marker from the active model.", {}),
     },
     "Links and CAD": {
         "list_links": ("Revit links (file, status, path, loaded document, fromIfc, transform: origin and plan rotation) and linked / imported "
@@ -185,6 +201,16 @@ READ_GROUPS: dict[str, Group] = {
                           "creator and last changed by.",
                           {"ids?": IDS, "counts?": "default false: elements per workset (slower)"}),
         "list_phases": ("Phases in order, phase filters, and design option sets with their options (primary, element count).", {}),
+        "provenance": ("The MCP provenance stamp inside the model: every committed MCP edit stamps the elements it creates or changes "
+                       "(operation id, operations, Revit user, UTC time; creator and last change, change count). Without arguments: "
+                       "the stamped edits, newest first.",
+                       {"ids?": IDS + ": the stamp of these elements", "operation_id?": "the elements one edit created or last changed",
+                        "limit?": "default 200, at most 5000"}),
+        "material_carbon": ("Revit 2027: materials with their embodied carbon asset (coefficient in kgCO2e per unit, unit, provider, category, source text; coefficient null when not set).",
+                            {"materials?": "material names; default every material with a carbon asset",
+                             "include_without?": "default false: also list materials without one"}),
+        "extended_properties": ("Revit 2027: extended properties links (data linked from Autodesk Data Exchange / cloud datasets) and their parameters.",
+                                {"limit?": "default 200"}),
     },
     "Detailing and documentation": {
         "list_documentation": ("What documentation refers to by name: view templates (and how many views use each), filters, revisions, "
@@ -288,7 +314,7 @@ READ_GROUPS: dict[str, Group] = {
                                 "Revit computes and shows them, and the electrical loads on no circuit.",
                                 {"panel?": "panel name or id", "limit?": "default 200", **LINK}),
         "electrical_wires": ("Wires (2D circuit annotation in plan views): type, arc / chamfer, view, the circuits and panel they show, hot / "
-                             "neutral / ground conductors, vertices, length; totals by type and view, wires on no circuit.",
+                             "neutral / ground conductors, vertices, length, home run (an open end), tick marks; totals by type and view, wires on no circuit.",
                              {"view?": VIEW, "circuit?": "circuit id", "limit?": "default 200", **LINK}),
         "panel_schedule_data": ("Panel schedules as they read: per slot the circuit (number, load name, poles, rating, per-phase VA) or spare / "
                                 "space / empty and whether it is locked; counts, per-phase totals, the summary rows; with cells: true every cell "
@@ -297,6 +323,73 @@ READ_GROUPS: dict[str, Group] = {
         "electrical_settings": ("The model's electrical settings: voltage types, distribution systems, wire types, load classifications (with "
                                 "their demand factor), demand factor definitions (rule and table), circuit naming scheme, phase names, default "
                                 "rating, path offset, load calculation and sequence.", {}),
+        "cable_standards": ("Revit 2027: cable standards: conductor materials, insulation materials, temperature ratings, conductor sizes "
+                            "(diameter mm), cable sizes (hot / neutral / ground / other conductor sizes and counts) and cable types (materials, "
+                            "rating, core, the sizes each may use).", {}),
+        "power_distribution": ("The electrical analytical model: analytical nodes (source, transformer, transfer switch, bus, equipment load) "
+                               "with what feeds what, ratings, voltage or distribution system, loads and currents Revit computes; area-based "
+                               "load types (density VA/m2, power factor), load areas and area-based loads.", {}),
+        "lighting": ("Light groups (with their lights), and the photometric data of lighting fixture types: initial intensity "
+                     "(flux lm, luminous cd, illuminance lux at a distance, or wattage W and efficacy lm/W), colour (K or preset), loss "
+                     "factor, distribution (spherical, hemispherical, spot angles, IES file), emit shape, dimming colour, colour filter. "
+                     "With view: the on / off and dimmer state of each group and light in that view (rendering).",
+                     {"view?": "view name or id: adds the per-view state", "types?": "lighting fixture types to report (default all)",
+                      "max_types?": "default 200", "max_lights?": "default 500"}),
+        "area_volume_settings": ("Area and volume computations: whether volumes are computed, and the boundary location rooms, spaces "
+                                 "and areas are measured at (finish, center, core_boundary, core_center).", {}),
+        "stairs_railings": ("Stairs (levels, height, risers, multistorey group, railings), multistorey stairs (connected levels, member "
+                            "stairs pinned or not), stairs paths, railings (type, host, flipped, path length, top rail, handrails, storeys), "
+                            "railing types (top rail type and height, handrails, baluster per tread), top rail / handrail types (height, "
+                            "clearance, extensions, supports) and stairs path types.", {"max?": "default 500 per list"}),
+        "curtain_layout": ("A curtain wall's or curtain system's panels (id, type, pinned, wall panel or not) and mullions (id, type, "
+                           "pinned, lockable, locked).", {"host": "curtain wall or curtain system id"}),
+        "wall_layers": ("Basic wall types' layers (function, material, thickness, core, wraps) with wrapping at inserts and at ends, and "
+                        "(Revit 2027) each layer's priority.", {"types?": "wall type names (default every basic wall type)", "max?": "default 200"}),
+        "site_topography": ("Toposolids (type, level, area, points; on Revit 2027 the elements excavating or meeting them), toposolid "
+                            "types with their contour settings, legacy topography surfaces, topography links and the project toposolid "
+                            "settings (Revit 2027).", {"max?": "default 500 per list"}),
+        "stairs_detail": ("Stairs in detail: type, levels, offsets, desired and actual risers, riser height, tread depth; each run (id, "
+                          "type, style, width, risers, treads, begins / ends with a riser, elevations, justification) and landing (id, "
+                          "automatic, base elevation, thickness); stairs types (max riser height, min tread depth, min run width, run and "
+                          "landing types, construction, end connection, calculation rules), run types (treads, risers, thicknesses, "
+                          "nosing length / profile / position, profiles, slanted, riser-to-tread, materials, monolithic depths and "
+                          "underside) and landing types (thickness, material, same as run).",
+                          {"stairs?": "stairs ids (default every stairs)", "max?": "default 200"}),
+        "circuit_naming_schemes": ("Circuit naming schemes with their parts (parameter, prefix, suffix, separator), the project default, each "
+                                   "panel's scheme; with parameters: true the circuit parameters a scheme can combine.",
+                                   {"parameters?": "default false"}),
+        "routing_preferences": ("Routing preferences of pipe and duct types: per group (segments, elbows, junctions, crosses, transitions, unions, "
+                                "mechanical joints, rectangular / oval transitions, caps) each rule's part, description and size range, and the "
+                                "preferred junction (tee / tap).",
+                                {"types?": "pipe / duct type names (default every pipe and duct type)"}),
+        "mep_settings": ("MEP size tables and settings of one domain: pipe segments (material, schedule, roughness, sizes with nominal / inner / "
+                         "outer, used in lists / sizing), fluids with their temperature table, pipe schedules, slopes, fitting angles; duct "
+                         "sizes per shape, air density / viscosity; conduit standards with sizes and bend radius; cable tray sizes.",
+                         {"domain": "pipe | duct | conduit | cable_tray", "sizes?": "default true: list every size"}),
+        "mep_size_calc": ("Revit 2027: Revit's sizing calculator for the engineer's flow at a friction or velocity target; reports the "
+                          "calculated size, the size with one side fixed, the next size of the size list, and friction / velocity at the result. "
+                          "Chooses nothing.",
+                          {"flow": "L/s", "method": "friction | velocity", "target": "Pa/m (friction) or m/s (velocity)",
+                           "like?": "a duct or pipe id: Revit takes domain, shape, roughness, fluid and size range from it",
+                           "domain?": "duct | pipe (without like)", "shape?": "round (default) | rectangular | oval", "roughness?": "without like",
+                           "density?": "kg/m3, without like", "viscosity?": "Pa.s, without like", "min_size?": "", "max_size?": "",
+                           "height?": "rectangular / oval: fixed height, width from the equivalent area", "width?": "or fixed width",
+                           "snap?": "default false: also the next size of the duct size list or the pipe's segment"}),
+        "mep_network": ("The analytical network Revit computes for a duct or pipe network, from one of its elements: segments (element, "
+                        "type, nodes, inner diameter, area, roughness, flow, velocity, pressure drop, loss coefficient, Reynolds number, flow "
+                        "state, section, critical path) and nodes. Needs Revit's network-based calculations for that network.",
+                        {"element": "a duct, pipe or fitting id in the network", "domain?": "duct | pipe (default from the element)",
+                         "max?": "segments, default 500", "critical_path?": "default false; Revit 2025+: the critical path with flow and pressure drop"}),
+        "mep_analytical_systems": ("Analytical air systems and water loops with their equipment data, zone equipment (type, behaviour, loops, "
+                                   "coils, complete), and systems analysis / HVAC loads report views with their state and content.",
+                                   {"report_chars?": "default 4000: characters of each completed report's content"}),
+        "fabrication_info": ("Fabrication: configurations installed on this PC (name, version, path, profiles), the model's configuration and "
+                             "profile, its services (all and loaded) with palettes and, on request, buttons with their conditions, part "
+                             "statuses, and the fabrication parts in the model per service.",
+                             {"service?": "only this loaded service (lists its buttons)", "buttons?": "default false (true with service)"}),
+        "guard_status": ("Sync / save quality gates of this PC: settings, the last results (model, findings, blocked or warned), the MCP "
+                         "activity of this Revit session; run: true runs the gates' checks on the active model now.",
+                         {"run?": "default false", "activity?": "lines of MCP activity, default 20"}),
     },
     "Documents and batch reads": {
         "list_documents": ("Models open in this Revit: title, documentId, active, path, workshared, cloud, unsaved changes, and whether Claude opened "
@@ -337,8 +430,14 @@ READ_GROUPS: dict[str, Group] = {
                         {**LINK, "kind?": "rooms (default) | areas | spaces", "level?": "", "limit?": "default 500"}),
         "analytical_model": ("Analytical members and panels: role, section, material, end points, releases, associated physical element; "
                              "boundary conditions by type.", {**LINK, "limit?": "default 500"}),
-        "list_loads": ("Load cases, load combinations (factors) and point / line / area loads with their values (kN, kN/m, kN/m2), as entered.",
+        "list_loads": ("Load cases, load combinations (factors, usages), load natures and usages, and point / line / area loads with their "
+                       "values (kN, kN/m, kN/m2), as entered.",
                        {**LINK, "limit?": "default 500"}),
+        "rebar_constraints": ("Rebar handles and their constraints: each handle's current and preferred constraint (host face, cover or "
+                              "other rebar; face; distance), and with candidates: true the constraints Revit offers on the host.",
+                              {"ids": "rebar ids (up to 50)", "candidates?": "default false"}),
+        "analytical_links": ("Analytical nodes (id, point, connected analytical elements), analytical links (type, start and end node) and "
+                             "link types with their fixity (tx, ty, tz, rx, ry, rz).", {"limit?": "default 500"}),
         "steel_connections": ("Structural (steel) connections: type, connected members, approval, code checking status; the connection "
                               "types and approval types loaded in the model.",
                               {**LINK, "limit?": "default 500"}),
@@ -538,6 +637,23 @@ EDIT_GROUPS: dict[str, Group] = {
                            "name?": "set name, default 'MCP marker'", "shape?": "sphere (default) | cube, for points", "size?": "marker size, default 300 mm",
                            "level?": "z of [x, y] points (default z 0)", "category?": "default generic models", "comment?": "Comments value",
                            "replace?": "true: delete earlier shapes of the same name first"}),
+        "adaptive_place": ("Place adaptive components (precast panels, girders, kerbs, railings ...) on your points: each instance gets "
+                           "exactly as many points as the family has placement points, in placement order.",
+                           {"type": "adaptive family type ('Family : Type' or name)", "category?": "limit the type search to one category",
+                            "instances": "list of {points: [" + XYZ + " ...] (one per placement point, in order), comment?}",
+                            "level?": "z of [x, y] points (default z 0)", "flip?": "true: flip every instance", "comment?": "Comments value"}),
+        "directshape_create": ("Native elements with a category from geometry: a SAT / STEP / STL / OBJ / 3DM / SKP file (Revit's ShapeImporter) "
+                               "or a triangle mesh; with type_name it becomes a DirectShape type placed at points (several instances share it), "
+                               "or place an existing DirectShape type with type.",
+                               {"category": CATEGORY, "name": "element name (also the set name)",
+                                "source?": "full path of a .sat, .step / .stp / .stpz, .stl, .obj, .3dm or .skp file",
+                                "mesh?": "{vertices: [" + XYZ + "...], faces: [[i, j, k]...] (0-based), closed?: default true}",
+                                "type?": "an existing DirectShape type (name or id) to place",
+                                "type_name?": "make a DirectShape type of this name from source / mesh and place it",
+                                "family_name?": "family name shown for the new type", "source_units?": "unitless SAT files: mm | cm | m | ft | in",
+                                "scale?": "factor on the file's geometry as Revit reads it (Revit 2024 and 2027 read a test STL's units as cm: give 0.1 for a file in mm); check firstBox",
+                                "points?": "list of " + XYZ + " insertion points (default [0, 0, 0]; several need a type)",
+                                "rotation?": "degrees about Z for every instance", "level?": "z of [x, y] points", "comment?": "Comments value"}),
         "family_place": ("Place any loadable family (generic model, equipment, furniture ...) at points: level-based on the level; wall-based "
                          "families in a host wall (offset = height above the level); face-based families on the host's face.",
                          {"category": CATEGORY, **PLACED, "offset?": "height above the level", "host?": "host element id (needed for hosted families)",
@@ -553,9 +669,38 @@ EDIT_GROUPS: dict[str, Group] = {
         "move": ("Displace elements.", {"ids": IDS, **DISPLACEMENT}),
         "copy": ("Copy elements with a displacement; count > 1 makes a linear array. Returns the new ids.",
                  {"ids": IDS, **DISPLACEMENT, "count?": "default 1"}),
-        "rotate": ("Rotate elements about a vertical axis through a point.", {"ids": IDS, "center": XY, "angle": "degrees, counter-clockwise"}),
-        "mirror": ("Mirror elements about a vertical plane through two points.",
-                   {"ids": IDS, "axis_start": XY, "axis_end": XY, "copy?": "default true (keep the originals)"}),
+        "rotate": ("Rotate elements (or rotated copies of them) about a vertical axis through a point.",
+                   {"ids": IDS, "center": XY, "angle": "degrees, counter-clockwise", "copy?": "default false; true rotates copies and keeps the originals"}),
+        "mirror": ("Mirror elements about a vertical plane: through two points, or along a grid, reference plane or straight line.",
+                   {"ids": IDS, "axis?": "grid name, reference plane name, or the id of a grid / plane / line", "axis_start?": XY + " (with axis_end, instead of axis)",
+                    "axis_end?": XY, "copy?": "default true (keep the originals)"}),
+        "offset": ("Offset line-based elements (walls, beams, pipes, ducts, model / detail lines) sideways by a distance, as copies or moving them. "
+                   "Curved model and detail lines get a true concentric offset.",
+                   {"ids": IDS, "distance": "mm", "side?": "left | right of the element's drawn direction", "toward?": XY + " a point on the side to go to (instead of side)",
+                    "copy?": "default true"}),
+        "trim_extend": ("Trim or extend straight line-based elements: corner (two elements to their meeting point, like Trim/Extend to Corner), "
+                        "or to a boundary (one or many elements to a grid, reference plane or element, like Trim/Extend Single / Multiple).",
+                        {"ids": IDS, "mode?": "to (default) | corner", "boundary?": "mode to: grid name, reference plane name, or element id",
+                         "keep?": "list of " + XY + ": for an element the boundary crosses, a point on the part to keep (one point for all, or one per id); "
+                                  "default the longer part"}),
+        "split": ("Split straight line-based elements (walls, beams, braces, pipes, ducts, lines) into pieces, optionally with a gap "
+                  "(Split Element / Split with Gap). Pipes and ducts without a gap use Revit's own break; a wall's doors and windows stay on the piece they stand in.",
+                  {"ids": IDS, "points?": "list of " + XY + " where to split (projected onto each element)", "at?": "list of distances from the start, mm",
+                   "parts?": "split into this many equal pieces", "gap?": "mm, default 0"}),
+        "scale": ("Scale lines and line-based elements in plan about a centre point (Revit's Scale for lines and walls); heights and type sizes are unchanged.",
+                  {"ids": IDS, "factor": "e.g. 2 or 0.5", "center": XY}),
+        "paint": ("Paint element faces with a material (or remove paint): all faces, top, bottom, sides, or the face nearest a point.",
+                  {"ids": IDS, "material?": "material name (not with remove)", "faces?": "all (default) | top | bottom | sides",
+                   "near?": XYZ + " only the face nearest this point", "remove?": "default false"}),
+        "cut_geometry": ("Cut elements with another element (Cut Geometry), or remove the cut: a family's void cuts elements that can be cut with voids, "
+                         "otherwise a solid-solid cut (e.g. an in-place or generic model cutting a wall or floor).",
+                         {"cutter": "element id that cuts", "ids": IDS + " (the elements to cut)", "uncut?": "default false"}),
+        "copy_to_levels": ("Copy model elements to other levels, re-hosted on those levels with their original offsets (Paste Aligned to Selected Levels).",
+                           {"ids": IDS, "levels": "list of level names", "from_level?": "the source level; default the first element's level"}),
+        "copy_to_views": ("Copy view-specific elements (text, tags, dimensions, detail lines and components, regions) into other views at the same place "
+                          "(Paste Aligned to Selected Views).", {"ids": IDS, "views": "list of view names or ids"}),
+        "wall_join_type": ("Set how walls meet at joined ends: butt, miter or square off.",
+                           {"ids": IDS + " (walls)", "join": "butt | miter | square_off", "end?": "start | end | both (default)"}),
         "delete": ("Delete elements (and whatever depends on them).", {"ids": IDS}),
         "pin": ("Pin or unpin elements.", {"ids": IDS, "pinned?": "default true"}),
         "rename": ("Rename a level, grid, view, sheet, type or other named element.", {"id": "element id", "name": ""}),
@@ -618,7 +763,29 @@ EDIT_GROUPS: dict[str, Group] = {
         "tag_elements": ("Tag elements in a plan, section or elevation with their category's loaded tag; already tagged ones are skipped. "
                          "Rooms, areas and spaces get room / area / space tags at their point (plan views; areas in their area plan).",
                          {"category?": "one or a list (or give ids)", "ids?": IDS, "view?": VIEW, "tag_type?": "a specific tag type",
-                          "leader?": "default false", "orientation?": "horizontal (default) | vertical", "skip_tagged?": "default true"}),
+                          "leader?": "default false", "orientation?": "horizontal (default) | vertical", "skip_tagged?": "default true",
+                          "mode?": "category (default) | multi_category | material (without tag_type)"}),
+        "dimension_create": ("Dimension between references you name, in any plan, section, elevation or drafting view: grids, levels, reference planes, "
+                             "lines, or element faces. Aligned (square to the first named reference), horizontal, vertical or at an angle; "
+                             "two references make one dimension, more make a chain.",
+                             {"references": "list (2+) of {grid: name} | {level: name} | {plane: name} | {line: id} | "
+                                            "{element: id, near?: " + XY + " (the face nearest it), face?: min | max | both (default both: the element's two outer faces)}",
+                              "style?": "aligned (default) | horizontal | vertical | angle", "angle?": "degrees, with style angle",
+                              "at?": XY + " a point the dimension line passes through; default the view's centre", "view?": VIEW,
+                              "type?": "dimension type name", "equal?": "true sets EQ on a chain"}),
+        "dimension_set": ("Change placed dimensions: text override, prefix, suffix, text above / below (the whole dimension or chosen segments), "
+                          "EQ, lock, leader, type, text position, or move the line.",
+                          {"ids": IDS + " (dimensions)", "value_override?": "text shown instead of the value; \"\" clears", "prefix?": "", "suffix?": "",
+                           "above?": "", "below?": "", "segments?": "list of {index (1-based), value_override?, prefix?, suffix?, above?, below?, locked?, reset_text_position?}",
+                           "equal?": "bool (chains)", "locked?": "bool", "leader?": "bool", "type?": "dimension type name",
+                           "reset_text_position?": "bool", "dx?": "mm", "dy?": "mm", "dz?": "mm"}),
+        "dimension_type_set": ("Change a dimension type, or make a new one from another: text font, size, bold / italic / underline, width factor, colour, "
+                               "line weight, prefix / suffix, units and decimals.",
+                               {"name": "the type to change, or the new type's name with from", "from?": "type to copy; makes a new type",
+                                "font?": "", "size?": "text height on paper, mm", "bold?": "", "italic?": "", "underline?": "", "width_factor?": "",
+                                "color?": "[r,g,b] or #rrggbb", "line_weight?": "1-16", "prefix?": "", "suffix?": "", "unit?": "mm | cm | m", "decimals?": "0-6"}),
+        "symbol_place": ("Place generic annotation symbols (or other view-based annotation families) at points in a 2D view or sheet.",
+                         {"type": "symbol type (Family : Type or name)", "points": "list of " + XY, "view?": VIEW, "rotation?": "degrees"}),
         "dimension_grids": ("Chain dimensions across each set of parallel straight grids in a plan view.",
                             {"view?": VIEW, "grids?": "only these grid names", "offset?": "distance in from the grid start ends, default 1500 mm"}),
         "view_activate": ("Make a view the active one (after the batch).", {"view": "view name or id"}),
@@ -629,7 +796,28 @@ EDIT_GROUPS: dict[str, Group] = {
                             "finishes: the usual fields, those the category lacks skipped and listed), sorted by a field.",
                             {"category?": CATEGORY + " (not with preset)", "fields?": "list of field names as in Revit's schedule dialog (e.g. Type, Level, Volume, Count)",
                              "preset?": "doors | windows | rooms | room_finishes", "sort_by?": "a field of the schedule (presets sort by Mark / Number)", "name?": ""}),
-        "text_note_create": ("Place a text note in a view.", {"position": XY, "text": "", "view?": VIEW, "type?": "text type name"}),
+        "text_note_create": ("Place a text note in a view, with width (wrapping), alignment, rotation, leaders and formatting.",
+                             {"position": XY, "text": "line breaks as \\r", "view?": VIEW, "type?": "text type name", "width?": "mm on paper (wraps the text)",
+                              "rotation?": "degrees", "align?": "left | center | right", "valign?": "top | middle | bottom", "keep_readable?": "bool",
+                              "leaders?": "list of {end: " + XY + ", elbow?: " + XY + ", side?: left | right, arc?: bool}",
+                              "bold?": "", "italic?": "", "underline?": "", "all_caps?": "", "superscript?": "", "subscript?": "",
+                              "list?": "none | bullet | numbers | lower_letters | upper_letters",
+                              "range?": "apply the formatting only to this piece of the text", "all_matches?": "default true (every occurrence of range)"}),
+        "text_note_set": ("Change text notes: text, append a line, type, width, alignment, position, move, rotate, leaders (add / remove), formatting "
+                          "of the whole note or part of it.",
+                          {"ids": IDS + " (text notes)", "text?": "", "append?": "a new line at the end", "type?": "", "width?": "mm on paper",
+                           "align?": "", "valign?": "", "keep_readable?": "", "position?": XY, "dx?": "mm", "dy?": "mm", "rotate?": "degrees",
+                           "leaders?": "as text_note_create", "remove_leaders?": "bool", "bold?": "", "italic?": "", "underline?": "", "all_caps?": "",
+                           "superscript?": "", "subscript?": "", "list?": "", "range?": "", "all_matches?": ""}),
+        "text_find_replace": ("Find and replace text in text notes (whole model, some views, or sheets and the views on them); formatting of the rest is kept.",
+                              {"find": "", "replace": "\"\" deletes", "view?": "one view or sheet", "views?": "list of view or sheet names / ids; default the whole model",
+                               "match_case?": "default false", "whole_word?": "default false"}),
+        "text_type_set": ("Change a text type, or make a new one from another: font, size, bold / italic / underline, width factor, colour, line weight, "
+                          "background, border, tab size, leader arrowhead.",
+                          {"name": "the type to change, or the new type's name with from", "from?": "type to copy; makes a new type",
+                           "font?": "", "size?": "text height on paper, mm", "bold?": "", "italic?": "", "underline?": "", "width_factor?": "",
+                           "color?": "[r,g,b] or #rrggbb", "line_weight?": "1-16", "background?": "opaque | transparent", "border?": "bool",
+                           "tab_size?": "mm", "arrowhead?": "arrowhead type name or none"}),
         "model_lines_create": ("Draw model lines in 3D.", {"lines": "list of " + SEGMENT}),
     },
     "Drafting and detailing": {
@@ -680,7 +868,7 @@ EDIT_GROUPS: dict[str, Group] = {
                           {"name": "", "categories": CATEGORY_LIST, "rules?": "list of {parameter, op?: equals | not_equals | contains | not_contains | "
                            "begins_with | ends_with | greater | greater_or_equal | less | less_or_equal | has_value | has_no_value, value}; "
                            "numbers in request units / m2 / m3", "match?": "all (default) | any", "if_exists?": "fail (default) | skip | update"}),
-        "filter_apply": ("Add a filter to views or view templates with graphic overrides, or hide what it selects.",
+        "filter_apply": ("Add a filter (or a saved selection set) to views or view templates with graphic overrides, or hide what it selects.",
                          {"filter": "filter name", "views?": "view or view template names (default: 'view' or the active view)", "view?": VIEW,
                           "visible?": "default true; false hides what the filter selects", "remove?": "true removes the filter from the views", **OVERRIDES}),
         "color_by_parameter": ("Colour elements in a view by the values of a parameter: one filter per value with a solid colour fill; returns "
@@ -854,6 +1042,15 @@ EDIT_GROUPS: dict[str, Group] = {
                             "view?": VIEW, "direction?": XYZ + " dimension line direction, default the view's right",
                             "tag_head?": XYZ + " tag position, default the origin", "leader?": "default true",
                             "type?": "annotation type (list_reinforcement_types)"}),
+        "rebar_constraint_set": ("Constrain a rebar handle (an edge, start or end of a shape-driven bar) to a host face, the cover or another "
+                                 "rebar at the distance given, as the preferred constraint; or remove the preferred constraint. "
+                                 "rebar_constraints lists handles and candidates.",
+                                 {"rebar": "rebar id", "handle": "handle name from rebar_constraints (e.g. Edge 0, StartOfBar)",
+                                  "target?": "host_face | cover | other_rebar", "target_element?": "default the rebar's host; other_rebar: the other bar's id",
+                                  "normal?": "[x, y, z] outward normal of the target face (picks among candidates; rebar_constraints shows it)",
+                                  "face?": "top | bottom | side0 | side1 | end0 | end1 | tagged (Revit's face kind; floor edges are tagged)",
+                                  "candidate?": "the candidate's index from rebar_constraints (candidates: true)",
+                                  "distance?": "offset from the target", "remove?": "true: remove the preferred constraint"}),
     },
     "Reinforcement numbering and splices": {
         "rebar_numbering": ("Renumber a partition of a numbering schema: remove gaps, shift its numbers to start at a number, or change "
@@ -888,7 +1085,9 @@ EDIT_GROUPS: dict[str, Group] = {
         "tag_edit": ("Move tag heads and set leaders of existing tags (rebar tags too): show / hide the leader, elbow, free end.",
                      {"ids": "tag ids", "head?": "new head point (view point, as bending_detail_place)", "dx?": "move the head along the view's right",
                       "dy?": "move the head along the view's up", "leader?": "true / false", "elbow?": "leader elbow point",
-                      "end?": "free leader end point (sets the end condition to free)", "end_condition?": "attached | free"}),
+                      "end?": "free leader end point (sets the end condition to free)", "end_condition?": "attached | free",
+                      "leader_start?": "Revit 2027: attached | free (where the leader leaves the tag head)",
+                      "reset_to_reference?": "Revit 2027, room / space / area tags: true moves the tag back to its room's reference point"}),
         "tag_by_example": ("Revit 2027: tag elements like an existing tag (its type, orientation and offset) in the same view.",
                            {"example": "the example tag id", "ids": "elements to tag", "view?": "default the example's view",
                             "match_orientation?": "default true", "match_flip?": "default true", "match_rotation?": "default true"}),
@@ -998,6 +1197,24 @@ EDIT_GROUPS: dict[str, Group] = {
                             "structural?": "default true", "skip_existing?": SKIP_EXISTING}),
     },
     "Sheets": {
+        "sheet_set_create": ("A saved sheet set (Print > Select): the sheets or views to print or export together.",
+                             {"name": "set name", "sheets?": SHEETS, "views?": VIEWS, "view?": ONE_VIEW, "if_exists?": "fail (default) | replace (new list of views)"}),
+        "image_place": ("Place an image (logo, key plan, photo; .png .jpg .bmp .tif, or a .pdf page) on a 2D view or a sheet.",
+                        {"path": "full path of the image file", "view?": "view or sheet name / number / id; default the active view",
+                         "point": "[x, y] in the view (sheet coordinates on a sheet)", "anchor?": "center (default) | top_left | top_right | bottom_left | bottom_right",
+                         "width?": "image width (keeps proportions unless height is given too)", "height?": "", "page?": "pdf page number",
+                         "draw?": "background | foreground", "reload?": "true: reload an image already in the model from the file"}),
+        "draw_order": ("Detail draw order in a view (Arrange): bring to front, send to back, forward or backward.",
+                       {"ids": "detail element ids (detail lines, filled regions, detail components, images ...)", "view?": VIEW,
+                        "to": "front | back | forward | backward"}),
+        "viewport_align": ("Put viewports' and schedules' anchor (centre or a corner; view origin on Revit 2027) at a sheet point, or at the same "
+                           "anchor of another viewport or schedule. Revit 2027 uses the crop region; 2024 the viewport box; schedules their table.",
+                           {"viewports": "viewport and / or schedule-on-sheet ids", "anchor?": "center (default) | top_left | top_right | bottom_left | bottom_right (2027: crop region points, the view needs its crop region on) | view_origin (Revit 2027, viewports)",
+                            "position?": "[x, y] on the sheet", "match?": "a viewport or schedule id to line up with"}),
+        "annotation_align": ("Line up tags, text notes and keynotes on one edge or centre line; leaders stay on their elements (Revit 2027: Revit's "
+                             "own alignment; 2024: from each annotation's extent, tags move their head).",
+                             {"ids": "annotation ids in one view", "edge": "left | right | top | bottom | center_h | center_v",
+                              "to?": "coordinate along the view's right (left, right, center_v) or up (top, bottom, center_h); default the outermost one (centres: the average)"}),
         "register_schedule_create": ("Drawing registers: a sheet list, view list, revision schedule, keynote legend or note block, with the fields "
                                      "you name (replacing Revit's defaults) and a sort.",
                                      {"kind": "sheet_list | view_list | keynote_legend | note_block | revision_schedule (only in a title block family)", "name?": "",
@@ -1086,6 +1303,15 @@ EDIT_GROUPS: dict[str, Group] = {
                            "types?": "list of {name, values: {parameter: value}}; when given, these are the family's types",
                            "lock_template_planes?": "also lock faces lying on the template's planes, default true", "load?": "default true",
                            "replace?": "reload over a family of the same name", "overwrite?": "overwrite the .rfa, default true"}),
+        "adaptive_family_create": ("Build a simple adaptive component family: placement points at your coordinates (family space), "
+                                   "optionally a curve through them and, for a closed loop, an extrusion or a surface; saved and loaded. "
+                                   "Runs after the commit. Place it with adaptive_place.",
+                                   {"name": "family name (also the .rfa file name)", "points": "list of 2 to 50 " + XYZ + " placement points, in order",
+                                    "connect?": "open (default) | closed | none: reference curves through the points",
+                                    "form?": "none (default) | extrusion | surface (closed loops only)", "depth?": "extrusion depth along Z (negative: down)",
+                                    "template?": "adaptive template name or full .rft path (default Metric Generic Model Adaptive / Generic Model Adaptive)",
+                                    "folder?": "where to save the .rfa (default %TEMP%\\RevitMcpFamilies)", "overwrite?": OVERWRITE,
+                                    "load?": "default true", "replace?": "true: reload over a family of the same name"}),
         "family_parameters": ("Inside loadable families (any category), as given: add parameters, rename them, add types, set formulas, set "
                               "type values and remove parameters, then load the families back with these values. No geometry is changed. "
                               "Runs after the commit; a dry run lists the families.",
@@ -1125,12 +1351,50 @@ EDIT_GROUPS: dict[str, Group] = {
                         {"ids": IDS, "workset": "workset name"}),
         "phase_set": ("Set the phase created and / or demolished of elements.",
                       {"ids": IDS, "created?": "phase name", "demolished?": "phase name, or 'none' to clear"}),
+        "worksharing_enable": ("Turn worksharing on (after the commit; it cannot be turned off) with the names of the two first worksets.",
+                               {"levels_workset?": "default 'Shared Levels and Grids'", "default_workset?": "default 'Workset1'"}),
+        "workset_rename": ("Rename a user workset.", {"workset": "current name", "name": "new name"}),
+        "workset_delete": ("Delete a user workset in the batch (one Undo step): its elements move to another workset, or are deleted with it.",
+                           {"workset": "name", "move_to?": "workset receiving the elements", "delete_elements?": "true: delete them (give this or move_to)"}),
     },
     "Warnings": {
         "fix_warnings": ("Fix Revit warnings that have one safe fix: 'joined but do not intersect' pairs are unjoined (no quantity change; the default). "
                          "When named in kinds: identical instances in the same place (copies deleted, lowest id kept) and overlapping lines "
                          "(a line lying within another is deleted). Every other warning is listed under notFixed, by message, to review.",
                          {"kinds?": "joined_disjoint (default) | duplicate_instances | overlapping_lines (list)", "ids?": "only warnings involving these elements"}),
+    },
+    "Template standards": {
+        "rebar_standards_create": ("The office's rebar standards: bar types (diameters, bend diameters, hook lengths), hook types, cover types and "
+                                   "planar rebar shapes by segments. Every value comes from the office standard (BS 8666, ECP ...); none is chosen here.",
+                                   {"bar_types?": "[{name, diameter, model_diameter?, bend_diameter?, hook_bend_diameter?, stirrup_bend_diameter?, "
+                                                  "max_bend_radius?, deformation?: deformed | plain, mass_per_m? (kg/m, Revit 2027), hook_lengths?: {hook type name: length}}]",
+                                    "hook_types?": "[{name, angle (degrees), extension_multiplier (x bar diameter), style?: standard | stirrup_tie}]",
+                                    "cover_types?": "[{name, cover}]",
+                                    "shapes?": "[{name, segments: [{param: A | B | C ... (a rebar shape parameter in the model), length (its default), "
+                                               "turn?: degrees into the next segment, + left / - right}], style?: standard | stirrup_tie, "
+                                               "hook_angle_start?, hook_angle_end?}]",
+                                    "if_exists?": "fail (default) | skip | update (bar, hook and cover types; shapes cannot be updated)"}),
+        "rebar_cover_set": ("Set rebar cover types on hosts (floors, walls, foundations, beams, columns).",
+                            {"hosts": IDS, "all?": "cover type for every face", "top?": "cover type", "bottom?": "cover type",
+                             "other?": "cover type (other faces)", "exterior?": "cover type (walls)", "interior?": "cover type (walls)"}),
+        "units_set": ("Project units (Manage > Project Units): unit, rounding, symbol per spec; decimal and digit grouping symbols. "
+                      "The bridge's own units do not change.",
+                      {"specs?": "{spec (Length, Area, Volume, Angle, Slope, Force, ...): {unit?: Millimeters | Meters | SquareMeters | ..., "
+                                 "accuracy?: e.g. 1 or 0.01, symbol?: e.g. mm or none, suppress_trailing_zeros?, digit_grouping?}}",
+                       "decimal_symbol?": "dot | comma", "digit_grouping_symbol?": "dot | comma | apostrophe | space"}),
+        "object_style_set": ("Object styles: line weights, colour, line pattern and material of a category or subcategory, or a new "
+                             "subcategory. A subcategory of Lines is a line style.",
+                             {"category": CATEGORY + " (Lines for line styles)", "subcategory?": "name", "create?": "true: make the subcategory if missing",
+                              "projection_weight?": "pen 1 to 16", "cut_weight?": "pen 1 to 16", "color?": "\"#RRGGBB\" or [r, g, b]",
+                              "line_pattern?": "line pattern name or Solid", "cut_line_pattern?": "line pattern name or Solid", "material?": "material name"}),
+        "line_pattern_create": ("A line pattern from dashes, spaces and dots.",
+                                {"name": "pattern name", "segments": "[{kind: dash | space | dot, length (dash and space)}]",
+                                 "if_exists?": "fail (default) | skip | update"}),
+        "phase_filter_create": ("A phase filter: how new, existing, demolished and temporary elements show.",
+                                {"name": "filter name", "new?": "by_category (default) | overridden | not_displayed", "existing?": "same",
+                                 "demolished?": "same", "temporary?": "same", "if_exists?": "fail (default) | skip | update"}),
+        "selection_set_create": ("A saved selection set (Manage > Selection); filter_apply can then use it as a view filter.",
+                                 {"name": "set name", "ids": IDS, "if_exists?": "fail (default) | replace | add"}),
     },
     "Standards and data": {
         "acc_parameter_add": ("Add a parameter from the Autodesk parameters service (ACC) to the model by its id, bound to categories. Revit must be "
@@ -1155,6 +1419,21 @@ EDIT_GROUPS: dict[str, Group] = {
                                 "thermal?": "{conductivity W/(m K), specific_heat J/(kg C), density kg/m3, emissivity, porosity, reflectivity}",
                                 "appearance?": "{color (render colour, Generic assets), shading_color, transparency 0-100}",
                                 "change_shared?": "default false"}),
+        "material_carbon_set": ("Revit 2027: give materials an embodied carbon asset: one already in the model (made or picked from the carbon "
+                                "database in Revit's Embodied Carbon tab), the one another material uses, or a new empty named asset; or remove "
+                                "it. Revit 2027 does not let add-ins set the coefficient or its unit: enter those in Revit. Give exactly one of "
+                                "asset, from_material, new_asset, remove.",
+                                {"materials": "material names", "asset?": "name of a carbon asset in this model",
+                                 "from_material?": "material whose carbon asset the others get",
+                                 "new_asset?": "name of a new empty carbon asset (coefficient set later in Revit)",
+                                 "remove?": "true: take the carbon asset off the materials",
+                                 "source?": "source text stored on the asset, e.g. the EPD reference",
+                                 "if_exists?": "fail (default) | replace: a material that already has an asset gets this one",
+                                 "coefficient?": "not settable in Revit 2027: refused with the reason",
+                                 "unit?": "not settable in Revit 2027: refused with the reason"}),
+        "shared_parameter_file_write": ("Revit 2027: write a shared parameter file (.txt) of the shared parameters the model uses.",
+                                        {"folder": FOLDER, "name?": "file name without extension; default '<model> shared parameters'",
+                                         "overwrite?": OVERWRITE}),
     },
     "Openings": {
         "opening_create": ("Cut an opening in a slab or roof (rectangle/polygon or circle), a sleeve through a beam web or a hole through its top, or a rectangular opening in a wall.",
@@ -1185,7 +1464,9 @@ EDIT_GROUPS: dict[str, Group] = {
                        "system?": "ducts and pipes: system type name", "diameter?": "not with from (the run takes the connector's size)", "width?": "", "height?": "",
                        "from?": "{element: equipment / terminal id, classification?: e.g. SupplyAir, ReturnAir (mep_connectors), stub?: straight "
                                 "length out of the connector when the first path point is not ahead of it, default 300}: the run starts on that connector",
-                       "to_main?": "id of a duct / pipe / tray / conduit the last segment points at: joined with a tap or tee (trays and conduits: tee)"}),
+                       "to_main?": "id of a duct / pipe / tray / conduit the last segment points at: joined with a tap or tee (trays and conduits: tee)",
+                       "size_changes?": "list of {at: " + XY + " on a straight segment, diameter? | width? / height?}: the run takes that size from "
+                                        "there on, joined by a transition (reducer) from the type's routing preferences"}),
         "mep_connect": ("Connect an element's open connector (air terminal, fixture, sprinkler, equipment, the open end of a run) to a main duct, "
                         "pipe, cable tray or conduit: a straight branch along the connector's direction, then the tap / tee from the main's "
                         "routing preferences (trays and conduits: a tee, the main split there). The connector must point at the main.",
@@ -1225,11 +1506,16 @@ EDIT_GROUPS: dict[str, Group] = {
         "electrical_circuit_edit": ("Change a circuit: add or remove loads, put it on a panel or take it off, load name, rating.",
                                     {"circuit": "circuit id (electrical_circuits)", "add?": IDS, "remove?": IDS, "panel?": "panel name or id",
                                      "disconnect_panel?": "default false", "load_name?": "", "rating?": "amperes"}),
-        "wire_create": ("Wires in a plan view between two elements' electrical connectors (arc or chamfer), through optional points; "
-                        "annotation only (it does not circuit anything).",
-                        {"items": "list of {from: id, to: id, via?: list of " + XY + "}", "view?": VIEW + " (a plan)",
-                         "type?": "wire type name; default the first", "wiring?": "arc (default) | chamfer",
+        "wire_create": ("Wires in a plan view between two elements' electrical connectors (arc or chamfer), through optional points, or "
+                        "home runs from an element to a free end (Revit draws the home run arrow there); annotation only (it does not "
+                        "circuit anything).",
+                        {"items": "list of {from: id, to?: id, home_run?: " + XY + " free end toward the panel (instead of to), via?: list of " + XY + "}",
+                         "view?": VIEW + " (a plan)", "type?": "wire type name; default the first", "wiring?": "arc (default) | chamfer",
                          "hot?": "hot conductors", "neutral?": "", "ground?": ""}),
+        "wire_set": ("Edit placed wires: tick marks display (Revit's own choice labels, listed if one does not match), hot / neutral / "
+                     "ground conductors (the tick marks Revit draws), wire type, arc / chamfer.",
+                     {"wires": "wire ids (electrical_wires lists them)", "tick_marks?": "Revit's label for the choice", "hot?": "0-20",
+                      "neutral?": "0-20", "ground?": "0-20", "type?": "wire type name or id", "wiring?": "arc | chamfer"}),
         "panel_schedule_edit": ("Change a panel schedule's slots: add / remove spares and spaces, lock / unlock slots, move a circuit to "
                                 "another slot, renumber. Slot numbers as panel_schedule_data shows them.",
                                 {"panel": "panel name or id", "actions": "list of {do: add_spare | add_space | remove_spare | remove_space | "
@@ -1248,6 +1534,156 @@ EDIT_GROUPS: dict[str, Group] = {
                                     {"voltage_types?": "list of {name, volts, min?, max?}",
                                      "distribution_systems?": "list of {name, phase: single | three, configuration?: wye | delta | undefined, wires: 1-5, "
                                      "line_to_line?: voltage type name, line_to_ground?: voltage type name}"}),
+        "cable_standards_create": ("Revit 2027: cable standards from the office standard: conductor materials, insulation materials, temperature "
+                                   "ratings, conductor sizes, cable sizes and cable types. Names are the standard's; nothing is sized.",
+                                   {"conductor_materials?": "names, e.g. [\"Copper\"]", "insulation_materials?": "names, e.g. [\"XLPE\"]",
+                                    "temperature_ratings?": "names, e.g. [\"90 C\"]",
+                                    "conductor_sizes?": "list of {name, diameter}",
+                                    "cable_sizes?": "list of {name, hot_size?, hot_count?, neutral_size?, neutral_count?, ground_size?, ground_count?, "
+                                                    "other_size?, other_count?, comments?}: sizes are conductor size names",
+                                    "cable_types?": "list of {name, conductor_material?, insulation?, temperature_rating?, core?: single | multi, "
+                                                    "sizes?: cable size names it may use (replaces the list)}",
+                                    "if_exists?": "fail (default) | skip | update"}),
+        "circuit_cable_set": ("Revit 2027: cable type and / or cable size on circuits; the size must be one the type may use.",
+                              {"circuits": "circuit ids (electrical_circuits)", "cable_type?": "cable type name (cable_standards)",
+                               "cable_size?": "cable size name"}),
+        "power_node_create": ("Electrical analytical nodes for early-stage power distribution, each optionally fed from an existing node or "
+                              "one earlier in the list. Ratings, voltages, loads are the engineer's; Revit computes currents and totals.",
+                              {"nodes": "list of {kind: source | transformer | transfer_switch | bus | load, name, fed_by?: node name or id, "
+                                        "voltage?: V (Revit 2024 nodes; on 2027 loads only), distribution_system?: name (2027: source, transformer, "
+                                        "transfer switch, bus), secondary_distribution_system?: name (2027 transformer), power_rating?: kVA (2027 "
+                                        "source, transformer), current_rating?: A (bus, transfer switch), load?: VA (load), power_factor? (load), "
+                                        "load_classification? (load), phases?: 1-3 (2027 load)}"}),
+        "power_node_connect": ("Feed an analytical node or an area-based load from a node, or disconnect it.",
+                               {"node": "node or area-based load name or id", "fed_by?": "upstream node name or id",
+                                "disconnect_from?": "node: the upstream node to disconnect from", "disconnect?": "area-based load: true to disconnect"}),
+        "area_load_type_create": ("An area-based load type: load classification, apparent power density and power factor (the engineer's values).",
+                                  {"name": "", "load_classification?": "name (electrical_settings)", "density?": "VA/m2",
+                                   "power_factor?": "0-1", "power_factor_state?": "lagging | leading (Revit 2027)",
+                                   "if_exists?": "fail (default) | skip | update"}),
+        "area_load_boundary_create": ("Area-based load boundary lines on a level (closed polygons or lines) and, by default, the electrical load "
+                                      "areas Revit makes in the empty regions they enclose.",
+                                      {"level": LEVEL, "loops?": "list of polygons, each a list of " + XY, "lines?": "list of {start, end, mid?}",
+                                       "top_level?": "", "bottom_level?": "", "load_areas?": "default true", "phase?": "default the last phase"}),
+        "area_load_create": ("An area-based load on a level: its type, the load areas it covers (given, or every free load area on the "
+                             "level) and optionally the node that feeds it. Revit computes the load from area x density.",
+                             {"name": "", "level": LEVEL, "type": "area-based load type name", "load_areas?": "load area ids (power_distribution)",
+                              "fed_by?": "node name or id", "voltage?": "V", "phases?": "1-3 (Revit 2027)", "phase?": "default the last phase"}),
+        "light_group_set": ("Create a light group, rename it, add or remove lighting fixtures, or delete it.",
+                            {"name": "group name (created when missing)", "add?": "lighting fixture instance ids", "remove?": "ids",
+                             "rename?": "new name", "delete?": "default false"}),
+        "light_view_set": ("Rendering light state in a view: turn a light group, or single lights, on or off; set lights' dimmer.",
+                           {"view?": "default the active view", "group?": "light group name or id", "lights?": "lighting fixture ids",
+                            "on?": "true | false", "dimmer?": "0 to 1, per light"}),
+        "light_type_set": ("Photometric data of a lighting fixture type (its family needs a light source): the values are the lighting "
+                           "designer's, from the manufacturer's data.",
+                           {"type": "lighting fixture type 'Family : Type' or id",
+                            "intensity?": "{kind: flux, lumens} | {kind: luminous, candela} | {kind: illuminance, lux, distance} | "
+                                          "{kind: wattage, watts, efficacy lm/W}",
+                            "color?": "{temperature: K} | {preset: D65, Halogen, Incandescent, FluorescentCool, MetalHalide, ...}",
+                            "loss_factor?": "number 0-1, or {ballast, lamp_lumen_depreciation, lamp_tilt, luminaire_dirt_depreciation, "
+                                            "surface_depreciation, temperature, voltage} (each default 1)",
+                            "distribution?": "{kind: spherical | hemispherical} | {kind: spot, beam_angle, field_angle, tilt?} (degrees) | "
+                                             "{kind: photometric_web, file: full path of an .ies file, tilt?}",
+                            "shape?": "{kind: point} | {kind: line, length} | {kind: rectangle, length, width} | {kind: circle, diameter}",
+                            "dimming_color?": "none | incandescent", "color_filter?": "[r, g, b] 0-255"}),
+        "area_volume_settings_set": ("Area and volume computations: compute volumes on or off, and the boundary location of rooms "
+                                     "(and spaces) - a project-wide setting. New rooms are measured at the new boundary at once; Revit keeps "
+                                     "placed rooms' area at the old boundary until it re-measures them.",
+                                     {"compute_volumes?": "true | false", "room_boundary?": "finish | center | core_boundary | core_center",
+                                      "space_boundary?": "same choices", "area_boundary?": "same choices (Revit may refuse)"}),
+        "spatial_recenter": ("Revit 2027: move rooms, spaces or areas back to the default location in their region (Recenter).",
+                             {"ids": "room, space or area ids"}),
+        "multistory_stairs_create": ("Multistorey stairs from a component stairs (with a top level), optionally extended to more levels of the "
+                                     "same storey height.", {"stairs": "stairs id", "levels?": "level names to connect"}),
+        "multistory_stairs_set": ("Connect or disconnect levels of a multistorey stairs; unpin a storey's stairs to edit it on its own, or pin it back.",
+                                  {"multistory_stairs?": "id (or give stairs: a member stairs id)", "stairs?": "member stairs id",
+                                   "connect?": "level names", "disconnect?": "level names", "unpin?": "level names", "pin?": "level names"}),
+        "stairs_path_create": ("A stairs path (up / down arrow and text) on stairs in a plan view, or on every storey of a multistorey stairs.",
+                               {"stairs?": "stairs id", "view?": "plan view; default the active view", "all_levels?": "default false: on every storey "
+                                "(multistorey stairs; give stairs or multistory_stairs)", "multistory_stairs?": "id", "type?": "stairs path type",
+                                "up_text?": "", "down_text?": "", "show_up_text?": "", "show_down_text?": "", "offset?": "from the run centre",
+                                "text_orientation?": "horizontal | vertical",
+                                "if_exists?": "fail (default) | update: a path already on these stairs in the view gets the type, texts and offset"}),
+        "stairs_path_type_set": ("A stairs path type's drawing rules (optionally on a copy).",
+                                 {"type": "stairs path type", "duplicate_as?": "new type name", "full_step_arrow?": "", "start_from_riser?": "",
+                                  "end_at_riser?": "", "draw_for_each_run?": "", "show_arrowhead_to_cut_mark?": "", "start_extension?": "",
+                                  "distance_to_cut_mark?": "", "line_shape_at_corner?": "straight | curved"}),
+        "railing_type_set": ("A railing type's top rail (type, height), primary / secondary handrails (type, side) and baluster per tread on "
+                             "stairs (optionally on a copy).",
+                             {"type": "railing type", "duplicate_as?": "new type name", "top_rail_type?": "top rail type or none",
+                              "top_rail_height?": "", "primary_handrail_type?": "handrail type or none",
+                              "primary_handrail_position?": "none | left | right | left_and_right", "secondary_handrail_type?": "",
+                              "secondary_handrail_position?": "", "baluster_per_tread?": "{use?, number? 1-10, family? baluster type}"}),
+        "rail_type_set": ("A top rail or handrail type (optionally on a copy): handrail height, hand clearance, fillet radius, join, "
+                          "transition, profile, start / end extensions, handrail supports.",
+                          {"type": "top rail or handrail type", "duplicate_as?": "new type name", "height?": "handrail only", "hand_clearance?": "",
+                           "fillet_radius?": "", "join?": "miter | fillet", "transition?": "none | gooseneck | simple", "profile?": "profile family type",
+                           "start_extension?": "{style: none | wall | floor | post, length?}", "end_extension?": "same",
+                           "supports?": "handrail: {type?, layout?: none | fixed_distance | align_with_posts | fixed_number | max_spacing | "
+                                        "min_spacing, spacing?, number?}"}),
+        "curtain_panel_set": ("Change curtain panels (by id, or every panel of a curtain wall / system) to a curtain panel type, a door / "
+                              "window panel type or a wall type. Panels pinned by the curtain wall type are skipped unless unpin: true.",
+                              {"type": "panel, door / window panel or wall type", "panels?": "panel ids", "host?": "curtain wall / system id: all its panels",
+                               "unpin?": "default false"}),
+        "mullion_set": ("Mullions (by id, or every mullion of a curtain wall / system): type, join (continuous through the crossing) or break, "
+                        "lock to the grid. Pinned mullions are skipped unless unpin: true.",
+                        {"mullions?": "mullion ids", "host?": "curtain wall / system id", "type?": "mullion type", "join?": "join | break",
+                         "lock?": "true | false", "unpin?": "default false"}),
+        "wall_layers_set": ("A wall type's layer wrapping at inserts and at ends, which layers wrap, and (Revit 2027) layer priorities; "
+                            "optionally on a copy.",
+                            {"type": "basic wall type", "duplicate_as?": "new type name", "at_inserts?": "do_not_wrap | exterior | interior | both",
+                             "at_ends?": "none | exterior | interior", "layers?": "list of {layer: 1-based exterior to interior, wrap?, priority?: 0-5 (Revit 2027)}"}),
+        "face_wall_create": ("Walls of a type on every vertical face of a mass or generic model (Wall by Face).",
+                             {"element": "mass or generic model id", "type": "basic wall type",
+                              "location_line?": "wall_centerline (default) | core_centerline | finish_exterior | finish_interior | core_exterior | core_interior"}),
+        "toposolid_contours_set": ("A toposolid type's contour settings (optionally on a copy): add single contours or ranges, or clear them.",
+                                   {"type": "toposolid type", "duplicate_as?": "new type name", "clear?": "default false: remove existing first",
+                                    "contours?": "list of {elevation} or {start, stop, step} (mm), subcategory? (default Secondary Contours)"}),
+        "toposolid_split": ("Split a toposolid by closed loops on its sketch plane; returns the new toposolids.",
+                            {"toposolid": "toposolid id", "loops": "a loop (list of [x,y]) or a list of loops"}),
+        "toposolid_simplify": ("Reduce a toposolid's inner points to a share of the original.", {"toposolid": "", "keep": "> 0 and < 1"}),
+        "toposolid_from_surface": ("A toposolid from a legacy topography surface (the surface stays).",
+                                   {"surface": "topography surface id", "level": "", "type?": "toposolid type (default first)"}),
+        "toposolid_excavate": ("Revit 2027: excavate a toposolid by elements that touch it (floors, walls, pads, generic models ...), or remove "
+                               "that excavation.", {"toposolid": "", "by": "element ids", "remove?": "default false"}),
+        "toposolid_settings_set": ("Revit 2027: project toposolid settings.", {"smoothed_surface?": "true | false", "cut_void_stability?": "true | false"}),
+        "topography_link_reload": ("Reload linked topography (all, or one link type). The API cannot create a topography link (toposolid_import reads the survey instead).",
+                                   {"link?": "link type name or id"}),
+        "stairs_set": ("Edit a placed component stairs in Revit's stairs edit scope (after the commit, all or nothing): risers, tread depth, "
+                       "type, base / top offset, run widths, begins / ends with a riser, landing heights. Returns Revit's numbers before "
+                       "and after.",
+                       {"stairs": "stairs id", "risers?": "desired risers 2-200", "tread_depth?": "", "type?": "stairs type",
+                        "base_offset?": "", "top_offset?": "",
+                        "runs?": "[{id, width?, begins_with_riser?, ends_with_riser?}] (stairs_detail lists run ids)",
+                        "landings?": "[{id, base_elevation}] (relative to the stairs base)"}),
+        "stairs_type_set": ("A stairs type's limits and parts (optionally on a copy). The construction method is fixed by the family.",
+                            {"type": "stairs type", "duplicate_as?": "new type name", "max_riser_height?": "", "min_tread_depth?": "",
+                             "min_run_width?": "", "run_type?": "stairs run type", "landing_type?": "stairs landing type",
+                             "end_connection?": "notch | straight_cut (precast)",
+                             "calculation_rules?": "{target?, min?, max? (lengths), riser_multiplier?, tread_multiplier?, enabled? (refused where the type has no such flag, as on Revit 2024 / 2027 types)}"}),
+        "stairs_run_type_set": ("A stairs run type: treads, risers, nosing, profiles, materials; monolithic material, structural depth and "
+                                "underside on cast-in-place / precast run types (optionally on a copy).",
+                                {"type": "stairs run type", "duplicate_as?": "new type name", "has_treads?": "", "has_risers?": "",
+                                 "tread_thickness?": "", "riser_thickness?": "", "slanted?": "", "nosing_length?": "",
+                                 "nosing_profile?": "profile type or none", "nosing_position?": "front | front_and_left | front_and_right | front_left_and_right",
+                                 "tread_profile?": "profile type or none", "riser_profile?": "profile type or none",
+                                 "riser_to_tread?": "join_all | tread_under_riser | riser_behind_tread", "tread_material?": "material or by category",
+                                 "riser_material?": "", "run_material?": "monolithic only", "structural_depth?": "monolithic only",
+                                 "underside?": "smooth | stepped (monolithic only)"}),
+        "stairs_landing_type_set": ("A stairs landing type: thickness, monolithic material, tread / riser same as the run (optionally on a copy).",
+                                    {"type": "stairs landing type", "duplicate_as?": "new type name", "thickness?": "",
+                                     "material?": "material or by category", "same_as_run?": "true | false"}),
+        "railing_set": ("Edit a placed railing: a new sketch path, flip, host, remove the host, reset to its stairs, storeys of a "
+                        "multistorey stairs railing.",
+                        {"railing": "railing id", "path?": "list of [x,y] (unhosted railing)", "closed?": "default false", "flip?": "",
+                         "host?": "element id", "remove_host?": "", "reset?": "", "storeys?": "level names (multistorey stairs)"}),
+        "circuit_naming_scheme_set": ("A circuit naming scheme from the engineer's parts (create, or replace the parts with if_exists: update); "
+                                      "optionally the project default and the scheme of given panels.",
+                                      {"name": "", "parts?": "list of {parameter: circuit parameter name or built-in name, prefix?, suffix?, separator?} "
+                                                             "(circuit_naming_schemes parameters: true lists them); needed to create",
+                                       "if_exists?": "fail (default) | skip | update", "make_default?": "default false",
+                                       "panels?": "panel names or ids that use this scheme"}),
         "electrical_panel_set": ("A panel's distribution system (from Revit's Electrical Settings) and / or panel name.",
                                  {"panel": "panel name or id", "distribution_system?": "name or id", "name?": "new panel name"}),
         "mep_system_create": ("Create a duct or piping system of a given system type from the free connectors of given terminals / equipment "
@@ -1310,6 +1746,64 @@ EDIT_GROUPS: dict[str, Group] = {
                                   "Optionally placed side by side on a sheet.",
                                   {"panels": "electrical equipment ids", "template?": "panel schedule template name or id",
                                    "sheet?": "sheet number, name or id to place the schedules on"}),
+        "routing_preference_set": ("Change a pipe or duct type's routing preferences: the preferred junction, and the rules of one group "
+                                   "(add at the end or at an index, remove by index, or replace the group). Parts as the engineer names them.",
+                                   {"type": "pipe or duct type", "junction?": "tee | tap",
+                                    "group?": "segments | elbows | junctions | crosses | transitions | unions | mechanical_joints | "
+                                              "transitions_rect_round | transitions_rect_oval | transitions_oval_round | caps",
+                                    "rules?": "list of {part: segment name (segments) or fitting type 'Family : Type', min_size?, max_size?, "
+                                              "range?: all | none (default all), description?, index?}",
+                                    "remove?": "rule indexes to remove (routing_preferences lists them)", "replace?": "default false: replace the whole group with 'rules'"}),
+        "mep_sizes_set": ("Add or remove sizes: a pipe segment's sizes, duct sizes of a shape, a conduit standard's sizes (a new standard from "
+                          "an existing one), cable tray sizes.",
+                          {"domain": "pipe | duct | conduit | cable_tray", "segment?": "pipe: segment name", "shape?": "duct: round | rectangular | oval",
+                           "standard?": "conduit: standard name", "based_on?": "conduit: existing standard to copy when 'standard' is new",
+                           "add?": "list of {nominal, inner?, outer? (default nominal), bend_radius? (conduit, required), lists?, sizing? (default true)}",
+                           "remove?": "nominal sizes to remove"}),
+        "pipe_segment_create": ("A new pipe segment (material + schedule) with its sizes, roughness and description.",
+                                {"material": "material name", "schedule": "pipe schedule type name", "create_schedule?": "default false: make the schedule type if missing",
+                                 "sizes?": "list of {nominal, inner?, outer?, lists?, sizing?}", "copy_sizes_from?": "segment name whose sizes to start from",
+                                 "roughness?": "length", "description?": ""}),
+        "fluid_set": ("Create a fluid (optionally from another) or change its temperature table: density and viscosity per temperature.",
+                      {"name": "fluid name", "based_on?": "fluid to copy for a new one", "temperatures?": "list of {temperature (°C), density (kg/m3), viscosity (Pa.s)}",
+                       "remove?": "temperatures (°C) to remove", "clear?": "default false: remove every temperature first"}),
+        "analytical_system_create": ("An analytical air system or water loop (Revit's systems analysis) with the engineer's equipment choices.",
+                                     {"kind": "air | water", "name": "",
+                                      "loop_type?": "water: ChilledWater | CondenserWater | HotWater | VRF", "chiller?": "water: AirCooled | WaterCooled",
+                                      "condenser_loop?": "water: condenser water loop name",
+                                      "fan?": "air: ConstantVolume | VariableVolume", "cooling_coil?": "air: None | ChilledWater | DirectExpansion",
+                                      "heating_coil?": "air: None | ElectricResistance | Furnace | HotWater", "preheat_coil?": "air: as heating_coil",
+                                      "heat_exchanger?": "air: None | Enthalpy | Sensible", "chilled_water_loop?": "air: loop name",
+                                      "hot_water_loop?": "air: loop name", "preheat_loop?": "air: loop name"}),
+        "zone_equipment_create": ("Zone equipment for systems analysis, with its type, behaviour, systems, coils and the spaces it serves.",
+                                  {"name": "", "type?": "VAVBox | CAVBox | FourPipeFanCoil | ... (Revit's ZoneEquipmentHvacType)", "behavior?": "OnePerSpace | GroupSpaces",
+                                   "air_system?": "analytical air system name", "chilled_water_loop?": "", "hot_water_loop?": "", "condenser_water_loop?": "", "vrf_loop?": "",
+                                   "cooling_coil?": "", "heating_coil?": "", "spaces?": "space ids moved to this equipment"}),
+        "systems_analysis_report": ("A systems analysis report view; run: true asks Revit to run the analysis in the background "
+                                    "(needs an energy model; mep_analytical_systems shows when it is done).",
+                                    {"name": "view name", "style?": "detailed | loads", "run?": "default false", "weather_file?": "full path (.epw), with run",
+                                     "output_folder?": "full path, with run", "workflow?": "OpenStudio workflow file, with run"}),
+        "hvac_loads_report": ("Revit 2027: an HVAC loads report view; run: true runs the heating and cooling loads analysis.",
+                              {"name": "view name", "run?": "default false"}),
+        "fabrication_config_set": ("Set the model's fabrication configuration (one installed on this PC, optionally a profile) and load or unload services.",
+                                   {"configuration?": "configuration name (fabrication_info lists them)", "profile?": "profile name (default global)",
+                                    "load?": "service names to load", "unload?": "service names to unload (not in use)"}),
+        "fabrication_convert": ("Convert design ducts, pipes and fittings to fabrication parts of a loaded service (Revit's converter).",
+                                {"elements": "duct / pipe / fitting ids", "service": "loaded service name or id"}),
+        "fabrication_part_place": ("Place a fabrication part from a service button at a point (condition, or width and depth for a straight).",
+                                   {"service": "loaded service", "palette": "palette name or index", "button": "button name, code or index",
+                                    "level": LEVEL, "at": XYZ, "condition?": "condition index (default 0)", "width?": "", "depth?": "",
+                                    "rotation?": "degrees", "justification?": "middle (default) | top | bottom"}),
+        "fabrication_hanger_place": ("Place fabrication hangers on a horizontal fabrication straight at distances from one of its ends.",
+                                     {"host": "fabrication straight id", "palette": "", "button": "hanger button", "service?": "default the host's",
+                                      "distances": "list of distances from the end", "from_end?": "0 (default) or 1", "attach_to_structure?": "default false"}),
+        "toposolid_import": ("A toposolid from a surveyor's LandXML surface or points file (CSV / TXT): the API's route in place of a "
+                             "topography link. Points in the file's unit, shared coordinates by default.",
+                             {"file": "full path (.xml LandXML, or .csv / .txt points)", "level": LEVEL, "type?": "toposolid type (default first)",
+                              "surface?": "LandXML surface name (when the file has several)", "unit?": "m | mm | cm | ft | us_ft (LandXML: from the file)",
+                              "order?": "points file columns: xyz (default) | yxz | pxyz | pyxz (p = point id)", "skip_lines?": "header lines to skip",
+                              "coordinates?": "shared (default) | internal", "drop_duplicates?": "default false", "max_points?": "default 20000",
+                              "name?": "written to Mark"}),
     },
     "Architecture": {
         "door_window_place": ("Doors or windows of the type given in walls: each at a point (projected onto the wall's line) or at a distance "
@@ -1424,7 +1918,8 @@ EDIT_GROUPS: dict[str, Group] = {
                               "number?": "case number", "if_exists?": "'skip' to accept an existing case of that name"}),
         "load_combination_create": ("Create a load combination from the cases and factors you give (no factors are chosen for you).",
                                     {"name": "", "components": "list of {case: load case or combination name, factor}",
-                                     "type?": "combination (default) | envelope", "state?": "ultimate (default) | serviceability"}),
+                                     "type?": "combination (default) | envelope", "state?": "ultimate (default) | serviceability",
+                                     "usages?": "load usage names (load_usage_create makes them)"}),
         "load_place": ("Place a point, line or area load with the values you give on an analytical member or panel (or a physical element with "
                        "an associated analytical one). Forces in global axes: kN (point), kN/m (line), kN/m2 (area); moments kN m (point), kN m/m (line).",
                        {"kind": "point | line | area", "load_case": "load case name", "host": "analytical member / panel id, or its physical element id",
@@ -1444,6 +1939,19 @@ EDIT_GROUPS: dict[str, Group] = {
                                        "end?": "point: start | end", "condition": "fixed | pinned | roller | user",
                                        "x?": "condition 'user': fixed (default) | released", "y?": "as x", "z?": "as x",
                                        "rx?": "as x (point, line)", "ry?": "as x (point only)", "rz?": "as x (point only)"}),
+        "analytical_link_create": ("Analytical links between analytical nodes (rigid links), of a link type the engineer names.",
+                                   {"links": "list of {start, end: node id or " + XYZ + " at a node, type?: link type name}",
+                                    "type?": "link type for every link (needed when the model has more than one)",
+                                    "tolerance?": "distance from a point to its node; default 5 mm"}),
+        "analytical_link_type_set": ("Make or change an analytical link type: fixity of each translation and rotation, as given.",
+                                     {"name": "link type name", "duplicate_from?": "existing link type to copy when the name is new",
+                                      "tx?": "fixed | released", "ty?": "as tx", "tz?": "as tx", "rx?": "as tx", "ry?": "as tx", "rz?": "as tx"}),
+        "analytical_opening_create": ("An opening in an analytical panel, from a closed outline in the panel's plane.",
+                                      {"panel": "analytical panel id", "points": "list of " + XYZ + " corners, inside the panel"}),
+        "load_usage_create": ("Load usages (Analyze > Load Combinations > Usage) by name, to tag combinations.",
+                              {"names": "list of names", "if_exists?": "fail (default) | skip"}),
+        "load_nature_create": ("Load natures by name (Dead, Live ... are in the template).",
+                               {"names": "list of names", "if_exists?": "fail (default) | skip"}),
     },
     "Steel connections": {
         "steel_connection_create": ("Place steel connections of the types the engineer chooses (loaded in the model) between the members given; "
@@ -1452,6 +1960,10 @@ EDIT_GROUPS: dict[str, Group] = {
         "steel_connection_edit": ("Change steel connections: type, approval, members, or record the engineer's code check result.",
                                   {"ids": "connection ids", "type?": "", "approval?": "", "add_members?": "ids", "remove_members?": "ids",
                                    "code_checking?": "not_calculated | ok | failed"}),
+        "steel_coping_set": ("Cope steel beams or columns around the cutters given (Modify > Cope), remove copes, or set the full list; "
+                             "optionally the coping distance.",
+                             {"ids": "steel beam / column ids to cut", "cutters?": "ids of the beams / columns that cut them (required for add and remove)",
+                              "mode?": "add (default) | remove | set (replace the list; [] clears)", "distance?": "coping distance (clearance)"}),
     },
     "Coordination models": {
         "coordination_model_link": ("Revit 2027: link a Navisworks coordination model (.nwc / .nwd) from a local path, by shared coordinates or origin to origin.",
@@ -1483,15 +1995,75 @@ EDIT_GROUPS: dict[str, Group] = {
                       "pinned?": "true / false", "attachment?": "overlay | attachment (Revit links)",
                       "path_type?": "relative | absolute (Revit links)", "room_bounding?": "true / false (Revit links; for all instances of the link type)"}),
     },
+    "Coordination views": {
+        "view_3d_set": ("Set a 3D view's section box (a box, or around elements plus a margin), turn it off, set the camera "
+                        "(eye, target, up), lock or unlock the view, and zoom the window to a box after the commit.",
+                        {"view?": "3D view name or id; default: the active view",
+                         "section_box?": "{min: " + XYZ + ", max: " + XYZ + "} (model coordinates)",
+                         "around?": IDS + ": the section box fits these elements", "margin?": "with around: added on every side",
+                         "section_box_off?": "true: hide the section box", "eye?": XYZ + ": camera position", "target?": XYZ + ": point looked at",
+                         "up?": "[x,y,z] up direction, default [0,0,1]", "lock?": "true: save orientation and lock (isometric only); false: unlock",
+                         "zoom?": "true: zoom to the section box set here; or {min, max}"}),
+        "view_temporary": ("Temporary hide / isolate in a view (Revit's sunglasses tool), by elements or by categories, or reset it. "
+                           "Not saved with the model.",
+                           {"mode": "isolate | hide | reset", "view?": VIEW, "ids?": IDS, "categories?": CATEGORY_LIST}),
+        "view_visibility_set": ("Per view or view template: workset visibility and how Revit links display (by host view, or by a view "
+                                "of the link), or reset a link back to by host view.",
+                                {"view?": "view or view template name or id; default: the active view",
+                                 "views?": "list of views / view templates (instead of view)",
+                                 "worksets?": "{workset name: visible | hidden | use_global}",
+                                 "links?": "{link (instance id, type id or file name): {mode: by_host_view | by_linked_view, "
+                                           "linked_view?: a view name in the link (by_linked_view), all_instances?: true to set it on the link type}}",
+                                 "links_reset?": "list of links whose overrides are removed"}),
+        "workset_default_visibility_set": ("A workset's 'Visible in all views' setting (Manage Worksets).",
+                                           {"worksets": "{workset name: true | false}"}),
+        "analysis_display": ("Show values the engineer gives as analysis results in a view (Revit Analysis Visualization Framework): "
+                             "at points (markers) or on element faces (coloured surface). The values are drawn, never computed.",
+                             {"name": "result name (one per view; repeat calls add to it)", "view?": VIEW,
+                              "points?": "[{at: " + XYZ + ", value: number}]",
+                              "elements?": "[{id, value, faces?: top (default, upward faces) | all}]",
+                              "unit?": "unit label for the legend, e.g. kN/m2", "description?": "legend description",
+                              "style?": "{name, kind?: colored_surface | markers, min_color?: [r,g,b], max_color?: [r,g,b], "
+                                        "legend?: true, labels?: true (markers), marker_size?, grid_lines?: false}; an existing style by name is reused"}),
+        "analysis_display_clear": ("Remove all analysis results from a view.", {"view?": VIEW}),
+        "site_location_set": ("The project's site location: latitude / longitude (degrees), time zone, place name, geographic "
+                              "coordinate system. It does not move the model or the shared coordinates.",
+                              {"latitude?": "degrees, -90 to 90 (with longitude)", "longitude?": "degrees, -180 to 180",
+                               "match_city?": "default false; true lets Revit match a city and time zone (Revit 2027)",
+                               "time_zone?": "hours from UTC, e.g. 4", "place?": "place name text",
+                               "coordinate_system?": "geographic coordinate system id, e.g. UTM84-40N"}),
+    },
     "Export and save": {
         "export_dwg": ("Export views / sheets to DWG (one file per view, named by name_template).",
                        {"folder": FOLDER, "overwrite?": OVERWRITE, "views?": VIEWS, "view?": ONE_VIEW, "sheets?": SHEETS,
-                        "name_template?": NAME_TEMPLATE}),
+                        "name_template?": NAME_TEMPLATE, "setup?": "a saved DWG export setup (export_setup_create); default Revit's default options",
+                        "version?": "AutoCAD version: 2007 | 2010 | 2013 | 2018 (a setup does not keep it)"}),
         "export_ifc": ("Export the model to IFC.", {**EXPORT, "version?": "IFC2x3CV2 (default), IFC4, IFC2x3, IFC4RV, ...", "view?": "export only what this view shows"}),
         "export_pdf": ("Export views / sheets to PDF: one combined file, or one file per sheet named by name_template.",
                        {**EXPORT, "views?": VIEWS, "view?": ONE_VIEW, "sheets?": SHEETS,
                         "combine?": "default true, or false when name_template is given",
-                        "name_template?": NAME_TEMPLATE}),
+                        "name_template?": NAME_TEMPLATE, "setup?": "a saved PDF export setup (export_setup_create); its paper, colour, zoom ... are used"}),
+        "export_setup_create": ("A saved PDF or DWG export setup with the options given (used by export_pdf / export_dwg setup, and in Revit's export dialogs).",
+                                {"kind": "pdf | dwg", "name": "setup name", "if_exists?": "fail (default) | replace",
+                                 "paper?": "pdf: default | iso_a0 .. iso_a4 | iso_b1 .. | ansi_a .. | arch_a ..", "orientation?": "pdf: auto | landscape | portrait",
+                                 "color?": "pdf: color | grayscale | black_white", "raster_quality?": "pdf: low | medium | high | presentation",
+                                 "zoom?": "pdf: percentage", "fit_to_page?": "pdf: true", "placement?": "pdf: center | lower_left",
+                                 "combine?": "pdf", "halftone_thin_lines?": "pdf", "always_raster?": "pdf", "mask_coincident_lines?": "pdf", "links_in_blue?": "pdf",
+                                 "hide_crop_boundaries?": "pdf", "hide_scope_boxes?": "pdf, dwg", "hide_reference_planes?": "pdf, dwg", "hide_unreferenced_tags?": "pdf, dwg",
+                                 "version?": "dwg: refused (a DWG setup does not keep the AutoCAD version; give it to export_dwg)", "shared_coordinates?": "dwg", "merged_views?": "dwg",
+                                 "colors?": "dwg: index | true_color | true_color_per_view", "units?": "dwg: default | mm | cm | m | inch | foot",
+                                 "solids?": "dwg: polymesh | acis", "layer_standard?": "dwg: aia | iso13567 | cp83 | bs1192"}),
+        "print_setting_create": ("A saved print setting (Print Setup) for a printer: paper, orientation, zoom, placement, colour, quality, hidden lines, hide options.",
+                                 {"name": "setting name", "printer?": "printer name as Windows shows it; default the current one", "if_exists?": "fail (default) | replace",
+                                  "paper?": "a paper size of that printer (e.g. A3)", "orientation?": "landscape | portrait", "zoom?": "percentage", "fit_to_page?": "true",
+                                  "placement?": "center | lower_left", "color?": "color | grayscale | black_white", "raster_quality?": "low | medium | high | presentation",
+                                  "hidden_lines?": "vector | raster", "hide_crop_boundaries?": "", "hide_scope_boxes?": "", "hide_reference_planes?": "",
+                                  "hide_unreferenced_tags?": "", "links_in_blue?": "", "halftone_thin_lines?": ""}),
+        "print": ("Print a sheet set or sheets / views on a printer with a saved print setting: to a file in a folder, or (confirm: true) to paper.",
+                  {"printer": "a real printer or plotter, name as Windows shows it; virtual PDF / XPS printers (and names with PDF, XPS, OneNote or Fax) are refused: they open their own Save dialog, which blocks Revit; use export_pdf for PDF", "sheet_set?": "a saved sheet set", "sheets?": SHEETS, "views?": VIEWS, "view?": ONE_VIEW + " (default when nothing else is given)",
+                   "setting?": "a saved print setting", "folder?": FOLDER + " (print to file)", "name?": "file name without extension; default the model name",
+                   "extension?": "default .prn", "combined?": "default true: one file", "overwrite?": OVERWRITE,
+                   "confirm?": "true to send the job to a real printer (no folder)"}),
         "export_nwc": ("Export to Navisworks (.nwc); needs the Navisworks exporter installed.", {**EXPORT, "view?": "a 3D view; default: the whole model"}),
         "export_image": ("Export views to PNG images.", {**EXPORT, "views?": VIEWS, "view?": ONE_VIEW, "sheets?": SHEETS,
                                                          "width_px?": "default 2000"}),
@@ -1512,6 +2084,22 @@ EDIT_GROUPS: dict[str, Group] = {
         "export_schedule": ("Export a schedule to CSV.", {"schedule": "schedule name or id", "folder": FOLDER, "name?": "default: the schedule name", "overwrite?": OVERWRITE}),
         "save": ("Save the model.", {}),
         "save_as": ("Save the model under a new path (not for workshared models).", {"path": "full path ending in .rvt", "overwrite?": OVERWRITE}),
+        "export_obj": ("Export what a 3D view shows to OBJ (mesh).", {**EXPORT, "view?": "3D view; default the active 3D view, else {3D}",
+                                                                     "unit?": "default | mm | cm | m | inch | foot", "resolution?": "coarse | medium (default) | fine"}),
+        "export_stl": ("Export what a 3D view shows to STL (mesh).", {**EXPORT, "view?": "3D view", "unit?": "default | mm | cm | m | inch | foot",
+                                                                     "resolution?": "coarse | medium (default) | fine", "binary?": "default true", "color?": "default false"}),
+        "export_sat": ("Export model views to SAT (ACIS solids), one file per view.", {**EXPORT, "views?": VIEWS, "view?": ONE_VIEW}),
+        "export_dwfx": ("Export views / sheets to DWFx, merged into one file or one per view.",
+                        {"folder": FOLDER, "overwrite?": OVERWRITE, "name?": "merged file name", "views?": VIEWS, "view?": ONE_VIEW, "sheets?": SHEETS,
+                         "merged?": "default true", "name_template?": NAME_TEMPLATE}),
+        "export_dxf": ("Export views / sheets to DXF, one file per view.",
+                       {"folder": FOLDER, "overwrite?": OVERWRITE, "views?": VIEWS, "view?": ONE_VIEW, "sheets?": SHEETS,
+                        "name_template?": NAME_TEMPLATE, "version?": "AutoCAD version (Revit's ACADVersion names), default Revit's"}),
+        "guard_set": ("Quality gate for sync or save on this PC: the engineer's checks with allowed counts; warn records and tells, block "
+                      "cancels the sync / save. Written after the commit.",
+                      {"on": "sync | save", "mode": "off | warn | block",
+                       "checks?": "{warnings_over | unplaced_rooms | not_enclosed_rooms | unplaced_spaces | not_enclosed_spaces | cad_imports | in_place_over: allowed count}",
+                       "test?": "default false: also report what the checks find in the active model now"}),
     },
 }
 
@@ -1550,6 +2138,9 @@ WORKSHARE_GROUPS: dict[str, Group] = {
                         "document_id?": "documentId from ping", "operation_id?": "request ID"}),
         "checkout": ("Take ownership of elements and / or worksets in the central model before editing them.",
                      {"ids?": IDS, "worksets?": "workset names", "document_id?": "documentId from ping", "operation_id?": "request ID"}),
+        "local_create": ("Make a new local file of a file-server central model for this user (the central is only read). Not for cloud models.",
+                         {"target": "full path of the new local (.rvt)", "central?": "central file path; default the active model's central",
+                          "overwrite?": "default false", "document_id?": "documentId from ping", "operation_id?": "request ID"}),
     },
 }
 WORKSHARE_ACTIONS: Group = _flatten(WORKSHARE_GROUPS)
@@ -1598,10 +2189,54 @@ COMPACT_NOTE = (
 )
 
 
+# Actions with effects outside the model (G46): they open, close or create models, change the selection, the view,
+# session graphics, watches or the Revit the server talks to, ask the user to pick, or write report files. In the
+# three-tool surface (REVIT_MCP_TOOLS=three) they go through revit_session, so revit_read can honestly claim
+# readOnlyHint. Model changes stay in revit_edit.
+SESSION_READ_ACTIONS = ("show_elements", "canvas_markers", "canvas_markers_clear", "model_open", "model_close", "model_new",
+                        "batch_read", "pick", "watch_start", "watch_changes", "watch_stop", "preview_show", "preview_clear",
+                        "cancel")
+SESSION_LOCAL_ACTIONS = ("qs_report", "mep_report", "room_report", "bbs_report", "params_to_excel", "excel_template",
+                         "select_revit")
+SESSION_ACTIONS = frozenset(SESSION_READ_ACTIONS + SESSION_LOCAL_ACTIONS)
+LOCAL_EDIT_NAMES = ("params_from_excel", "excel_to_model")
+
+
+def _split_groups(groups: dict[str, Group], session: bool) -> dict[str, Group]:
+    """The read groups with only the session actions (session=True) or only the pure reads."""
+    out: dict[str, Group] = {}
+    for title, group in groups.items():
+        kept = {k: v for k, v in group.items() if (k in SESSION_ACTIONS) == session}
+        if kept:
+            out[title] = kept
+    return out
+
+
 def tool_description(mode: str = "all") -> str:
-    """Text Claude sees for the MCP tool. mode: 'all', 'read' or 'edit'."""
+    """Text Claude sees for the MCP tool. mode: 'all', 'read' or 'edit' (one and two tools); 'pure' and 'session'
+    (the read tools of the three-tool surface)."""
     full = description_detail() == "full"
     out: list[str] = []
+    if mode in ("pure", "session"):
+        session = mode == "session"
+        out.append(("Revit session and files (no model changes): open, close or create models and batch-read files, select "
+                    "and zoom, in-canvas markers and previews, watches, picks, which Revit receives the calls, and report "
+                    "workbooks written on this computer (an existing file is replaced only with overwrite: true). "
+                    if session else
+                    "Read the model open in Autodesk Revit on this computer: nothing in Revit or on disk is changed "
+                    "(selection, views, files and models are handled by revit_session; model changes by revit_edit). ")
+                   + "Call with action=<name> and params={...}. Parameters ending in ? are optional. "
+                   + ("revit_read's action='help' lists every action with its summary; with topic=<name> it returns every parameter description."
+                      if session else "action='help' lists every action with its summary; with topic=<name> it returns every parameter description."))
+        out.append(UNITS_NOTE)
+        out.append(NO_DESIGN_NOTE)
+        if not full:
+            out.append(COMPACT_NOTE.replace("call action='help'", "call revit_read's action='help'") if session else COMPACT_NOTE)
+        out.append("\nSESSION ACTIONS" if session else "\nREAD ACTIONS")
+        out += _signatures(_split_groups(READ_GROUPS, session), full)
+        local = {k: v for k, v in LOCAL_ACTIONS.items() if k not in LOCAL_EDIT_NAMES and (k in SESSION_ACTIONS) == session}
+        out += _signatures({"Reports and Revit sessions" if session else "Help": local})
+        return "\n".join(out)
     if mode in ("all", "read"):
         out.append("Work with the model open in Autodesk Revit on this computer. Call with action=<name> and params={...}. "
                    "Export actions write files. Session and selection actions change application state. "

@@ -25,7 +25,7 @@ internal static class ExportOps
     /// The views to export: 'sheets' (wildcard on sheet number or name, e.g. "S-1*" or "*"), else 'views'
     /// (names, sheet numbers or ids), else the active view.
     /// </summary>
-    private static List<View> Views(EditContext c, Obj p)
+    internal static List<View> Views(EditContext c, Obj p)
     {
         if (Has(p, "sheets"))
         {
@@ -64,7 +64,7 @@ internal static class ExportOps
     }
 
     /// <summary>File names per view; fails before anything is written when two views would get the same name.</summary>
-    private static List<(View view, string file)> Named(EditContext c, Obj p, List<View> views, string folder, string ext)
+    internal static List<(View view, string file)> Named(EditContext c, Obj p, List<View> views, string folder, string ext)
     {
         var list = views.Select(v => (v, FileNameFor(c, p, v))).ToList();
         var dup = list.GroupBy(x => x.Item2, StringComparer.OrdinalIgnoreCase).FirstOrDefault(g => g.Count() > 1);
@@ -73,19 +73,50 @@ internal static class ExportOps
         return list;
     }
 
-    private static string BaseName(EditContext c, Obj p) =>
+    internal static string BaseName(EditContext c, Obj p) =>
         EditContext.SafeName(Str(p, "name") ?? IOPath.GetFileNameWithoutExtension(c.Doc.Title));
+
+    /// <summary>A saved DWG export setup by name (export_setup_create), or the default options.</summary>
+    private static Func<DWGExportOptions> DwgOptions(EditContext c, Obj p)
+    {
+        ACADVersion? version = null;
+        if (Has(p, "version"))
+        {
+            string v = Choice(p, "version", null, "2007", "2010", "2013", "2018");
+            version = v == "2007" ? ACADVersion.R2007 : v == "2010" ? ACADVersion.R2010 : v == "2013" ? ACADVersion.R2013 : ACADVersion.R2018;
+        }
+        ExportDWGSettings s = null;
+        if (Str(p, "setup") is string name)
+            s = ExportDWGSettings.FindByName(c.Doc, name)
+                ?? throw new ArgumentException($"No DWG export setup '{name}'. Setups: {string.Join(", ", ExportDWGSettings.ListNames(c.Doc))}.");
+        return () =>
+        {
+            var o = s != null ? s.GetDWGExportOptions() : new DWGExportOptions();
+            if (version is ACADVersion av) o.FileVersion = av;
+            return o;
+        };
+    }
+
+    /// <summary>A saved PDF export setup by name (export_setup_create), or the default options.</summary>
+    private static Func<PDFExportOptions> PdfOptions(EditContext c, Obj p)
+    {
+        if (!(Str(p, "setup") is string name)) return () => new PDFExportOptions();
+        var s = ExportPDFSettings.FindByName(c.Doc, name)
+            ?? throw new ArgumentException($"No PDF export setup '{name}'. Setups: {string.Join(", ", ExportPDFSettings.ListNames(c.Doc))}.");
+        return () => s.GetOptions();
+    }
 
     private static object ExportDwg(EditContext c, Obj p)
     {
         string folder = EditContext.Folder(p);
+        var dwgOptions = DwgOptions(c, p);
         var views = Views(c, p);
         var files = Named(c, p, views, folder, ".dwg");
         c.DeferOutput(folder, p, stage =>
         {
             var failed = new List<string>();
             foreach (var (view, file) in files)
-                if (!c.Doc.Export(stage, file, new List<ElementId> { view.Id }, new DWGExportOptions())) failed.Add(file);
+                if (!c.Doc.Export(stage, file, new List<ElementId> { view.Id }, dwgOptions())) failed.Add(file);
             if (failed.Count > 0) throw new InvalidOperationException("DWG export failed for: " + string.Join(", ", failed));
         });
         return new { folder, files = files.Select(f => f.file + ".dwg").ToList(), status = Queued };
@@ -120,12 +151,14 @@ internal static class ExportOps
     {
         string folder = EditContext.Folder(p);
         var views = Views(c, p);
+        var pdfOptions = PdfOptions(c, p);
         bool combine = Flag(p, "combine", !Has(p, "name_template"));
         if (combine)
         {
             string name = BaseName(c, p);
             c.GuardOverwrite(p, folder, name + ".pdf");
-            var options = new PDFExportOptions { FileName = name, Combine = true };
+            var options = pdfOptions();
+            options.FileName = name; options.Combine = true;
             c.DeferOutput(folder, p, stage =>
             {
                 if (!c.Doc.Export(stage, views.Select(v => v.Id).ToList(), options))
@@ -138,8 +171,11 @@ internal static class ExportOps
         {
             var failed = new List<string>();
             foreach (var (view, file) in files)
-                if (!c.Doc.Export(stage, new List<ElementId> { view.Id }, new PDFExportOptions { FileName = file, Combine = true }))
-                    failed.Add(file);
+            {
+                var o = pdfOptions();
+                o.FileName = file; o.Combine = true;
+                if (!c.Doc.Export(stage, new List<ElementId> { view.Id }, o)) failed.Add(file);
+            }
             if (failed.Count > 0) throw new InvalidOperationException("PDF export failed for: " + string.Join(", ", failed));
         });
         return new { folder, files = files.Select(f => f.file + ".pdf").ToList(), combine, status = Queued };
@@ -149,7 +185,7 @@ internal static class ExportOps
     private static bool IsNonGeometry(Category cat)
     {
 #if REVIT2024
-        var id = cat.Id.IntegerValue;
+        var id = cat.Id.Value;
 #else
         var id = cat.Id.Value;
 #endif
@@ -220,7 +256,7 @@ internal static class ExportOps
     }
 
     /// <summary>Some exporters need a modifiable document: run inside a transaction that is rolled back (nothing kept).</summary>
-    private static bool Rolled(Document doc, string name, Func<bool> export)
+    internal static bool Rolled(Document doc, string name, Func<bool> export)
     {
         using (var t = new Transaction(doc, name))
         {
@@ -230,7 +266,7 @@ internal static class ExportOps
         }
     }
 
-    private static ViewSet SetOf(IEnumerable<View> views)
+    internal static ViewSet SetOf(IEnumerable<View> views)
     {
         var set = new ViewSet();
         foreach (var v in views) set.Insert(v);

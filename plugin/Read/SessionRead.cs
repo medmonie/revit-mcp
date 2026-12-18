@@ -134,7 +134,7 @@ internal static class SessionRead
         {
             // An expired or full watch stops recording at once (an updater cannot unregister itself here); the next watch
             // call on this model removes it, so it no longer runs in every transaction.
-            if (Overflow || Expired) return;
+            if (Overflow || Expired || EditEngine.InTrialCommit) return;   // a dry run's trial commit is rolled back
             lock (Gate)
             {
                 Events++;

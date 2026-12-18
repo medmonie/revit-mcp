@@ -80,7 +80,7 @@ internal static class SheetOps
             string level = (v as ViewPlan)?.GenLevel?.Name ?? "";
             sheet.Name = nameTemplate.Replace("{view}", v.Name).Replace("{level}", level).Replace("{number}", number);
             if (vtpl != null) v.ViewTemplateId = vtpl.Id;
-            if (Has(p, "scale") && Int(p, "scale", 100, 1, 100000) is int sc && v.ViewTemplateId == ElementId.InvalidElementId) v.Scale = sc;
+            if (Has(p, "scale") && IntStrict(p, "scale", 100, 1, 100000) is int sc && v.ViewTemplateId == ElementId.InvalidElementId) v.Scale = sc;
             doc.Regenerate();
             var o = sheet.Outline;
             var at = new XYZ((o.Min.U + o.Max.U) / 2, (o.Min.V + o.Max.V) / 2, 0);

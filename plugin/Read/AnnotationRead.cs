@@ -146,7 +146,9 @@ internal static class AnnotationRead
                 var flags = new List<string>();
                 string text = (n.Text ?? "").Trim();
                 if (text.Length == 0) flags.Add("empty_text");
-                Add("text", new Obj { ["id"] = n.Id.Value, ["kind"] = "text", ["view"] = ViewName(n), ["type"] = n.TextNoteType?.Name, ["text"] = text }, flags);
+                Add("text", new Obj { ["id"] = n.Id.Value, ["kind"] = "text", ["view"] = ViewName(n), ["type"] = n.TextNoteType?.Name, ["text"] = text,
+                    ["position"] = U.Xyz(n.Coord), ["width"] = U.Out(n.Width), ["align"] = n.HorizontalAlignment.ToString().ToLowerInvariant(),
+                    ["leaders"] = n.LeaderCount }, flags);
             }
 
         return new

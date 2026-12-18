@@ -17,26 +17,26 @@ import time
 from collections import deque
 from functools import partial
 from threading import Event
-from typing import Any
+from typing import Any, Literal
 
 import anyio
 from jsonschema import Draft202012Validator
 from mcp.server.fastmcp import Context, FastMCP
-from mcp.server.stdio import stdio_server
+from mcp.server.lowlevel.helper_types import ReadResourceContents
 from mcp.shared.exceptions import McpError
-from mcp.types import CallToolRequest, ErrorData, INVALID_PARAMS, ToolAnnotations
+from mcp.types import CallToolRequest, ErrorData, INTERNAL_ERROR, INVALID_PARAMS, ToolAnnotations
 
 import bridge_client
 import catalog
 import request_lifetime
-from stdio_protocol import RequestStream
+from stdio_protocol import RequestStream, stdio_transport
 from bridge_client import EDIT_TIMEOUT, READ_TIMEOUT, BridgeError, call
 
 class RevitServer(FastMCP):
     """Validate the advertised tool envelope before the SDK coerces arguments."""
 
     async def run_stdio_async(self) -> None:
-        async with stdio_server() as (incoming, outgoing):
+        async with stdio_transport() as (incoming, outgoing):
             await self._mcp_server.run(RequestStream(incoming, outgoing), outgoing,
                                        self._mcp_server.create_initialization_options())
 
@@ -56,6 +56,25 @@ class RevitServer(FastMCP):
             return await sdk_call(request)
 
         handlers[CallToolRequest] = checked_call
+
+    async def read_resource(self, uri):
+        """Resource failures as JSON-RPC errors with standard codes (MCP resources: -32002 not found, -32603 internal).
+
+        FastMCP 1.30 wraps every failure in ResourceError, which the low-level server sends with code 0.
+        """
+        try:
+            resource = await self._resource_manager.get_resource(uri, context=self.get_context())
+        except ValueError:
+            resource = None
+        if resource is None:
+            raise McpError(ErrorData(code=-32002, message="Resource not found", data={"uri": str(uri)}))
+        try:
+            content = await resource.read()
+        except McpError:
+            raise
+        except Exception as exc:  # noqa: BLE001 - reported to the client as an internal error, never as content
+            raise McpError(ErrorData(code=INTERNAL_ERROR, message=str(exc)[:2000], data={"uri": str(uri)})) from None
+        return [ReadResourceContents(content=content, mime_type=resource.mime_type, meta=resource.meta)]
 
     async def list_tools(self):
         definitions = await super().list_tools()
@@ -366,11 +385,24 @@ def _check_ids(params: dict[str, Any]) -> None:
             raise ValueError(f"{key} must be a non-empty text when given.")
 
 
-def _dispatch(action: str, params: dict[str, Any] | None, allow_read: bool, allow_edit: bool) -> Any:
+def _dispatch(action: str, params: dict[str, Any] | None, allow_read: bool, allow_edit: bool,
+              allow_session: bool | None = None) -> Any:
+    """allow_session: None (one and two tools) lets the read side run session actions too; in the three-tool surface
+    revit_read passes False (pure reads only) and revit_session True with allow_read False (session actions only)."""
     params = {} if params is None else params
     if not isinstance(params, dict):
         raise ValueError("params must be an object, e.g. {\"category\": \"columns\"}.")
     name = (action or "").strip()
+    if allow_session is False and name in catalog.SESSION_ACTIONS:
+        raise ValueError(f"{name} opens, closes or selects in Revit, or writes a file: use the revit_session tool.")
+    if allow_session is True and not allow_read:
+        if name in catalog.SESSION_ACTIONS:
+            if name == "model_close" and params.get("discard_changes"):
+                raise ValueError("Discarding model changes requires revit_edit with document_id and discard_changes=true.")
+            return _dispatch(name, params, allow_read=True, allow_edit=False, allow_session=None)
+        if name == "edit" or name in LOCAL_EDIT or name in catalog.WORKSHARE_ACTIONS or name in catalog.EDIT_OPS:
+            raise ValueError(f"{name} changes the model: use the revit_edit tool.")
+        raise ValueError(f"'{name}' is not a session action: use revit_read for reads (action='help' lists them).")
 
     if name == "model_close" and "discard_changes" in params:
         if not isinstance(params["discard_changes"], bool):
@@ -455,10 +487,35 @@ def _dispatch(action: str, params: dict[str, Any] | None, allow_read: bool, allo
 READ_TOOL = ToolAnnotations(title="Revit (model reads and file exports)", readOnlyHint=False, destructiveHint=True, idempotentHint=False,
                             openWorldHint=False)
 READ_WRITE = ToolAnnotations(title="Revit", readOnlyHint=False, destructiveHint=True, idempotentHint=False, openWorldHint=False)
+# Three-tool surface (G46): revit_read changes nothing in Revit or on disk, so it can claim readOnlyHint (clients may
+# auto-approve it); revit_session changes the session (selection, views, open models, the Revit addressed) and writes
+# report files (replacing one only with overwrite: true), so it is not read-only and is marked destructive.
+PURE_READ = ToolAnnotations(title="Revit (read)", readOnlyHint=True, destructiveHint=False, idempotentHint=True,
+                            openWorldHint=False)
+SESSION_TOOL = ToolAnnotations(title="Revit (session and files)", readOnlyHint=False, destructiveHint=True,
+                               idempotentHint=False, openWorldHint=False)
+EDIT_TOOL = ToolAnnotations(title="Revit (edit)", readOnlyHint=False, destructiveHint=True, idempotentHint=False,
+                            openWorldHint=False)
+
+
+def tool_mode() -> str:
+    """'one' (a single revit tool, the default), 'two' (revit_read + revit_edit) or 'three' (revit_read with
+    readOnlyHint, revit_session, revit_edit). REVIT_MCP_TOOLS wins; REVIT_MCP_SPLIT=1 still means two (3 means three)."""
+    tools = os.environ.get("REVIT_MCP_TOOLS", "").strip().lower()
+    if tools in ("one", "1", "single"):
+        return "one"
+    if tools in ("two", "2", "split"):
+        return "two"
+    if tools in ("three", "3"):
+        return "three"
+    split = os.environ.get("REVIT_MCP_SPLIT", "").strip().lower()
+    if split == "3":
+        return "three"
+    return "two" if split in ("1", "true", "yes") else "one"
 
 
 async def _run(action: str, params: dict[str, Any] | None, allow_read: bool, allow_edit: bool,
-               ctx: Context | None = None) -> Any:
+               ctx: Context | None = None, allow_session: bool | None = None) -> Any:
     """Run the blocking bridge call in a worker thread.
 
     FastMCP calls synchronous tools directly on its event loop, so a 10-minute edit would stop the stdio loop from
@@ -473,7 +530,7 @@ async def _run(action: str, params: dict[str, Any] | None, allow_read: bool, all
             if ctx is not None:
                 heartbeat.start_soon(_heartbeat, ctx)
             try:
-                result = await anyio.to_thread.run_sync(partial(_dispatch, action, params, allow_read, allow_edit),
+                result = await anyio.to_thread.run_sync(partial(_dispatch, action, params, allow_read, allow_edit, allow_session),
                                                         abandon_on_cancel=True)
             except Exception as exc:  # noqa: BLE001 - re-raised below: a task group would wrap it in an ExceptionGroup
                 failure = exc
@@ -495,7 +552,8 @@ async def _run(action: str, params: dict[str, Any] | None, allow_read: bool, all
                 text = ("The model changes WERE COMMITTED; only a step after the commit failed (see postCommit). "
                         "Do not send this edit again. " + text)
             raise ValueError(text)
-    return _render(result, writes or action.strip() == "model_close")
+    # help is the catalogue itself: capping it would hide the documentation the cap message points to.
+    return _render(result, writes or action.strip() in ("model_close", "help"))
 
 
 # Results go back as compact JSON text (the SDK's own rendering indents it, nearly doubling the size). A read larger
@@ -518,12 +576,12 @@ def _outline(value: Any, depth: int = 0) -> Any:
     return value
 
 
-def _render(result: Any, write: bool) -> Any:
+def _render(result: Any, uncapped: bool) -> Any:
     if isinstance(result, str):
         return result
     text = json.dumps(result, ensure_ascii=False, separators=(",", ":"), default=str)
     limit = _max_result_chars()
-    if not write and limit and len(text) > limit:
+    if not uncapped and limit and len(text) > limit:
         raise ValueError(
             f"The result is {len(text):,} characters, over the {limit:,} limit for one read. Nothing is lost in Revit; "
             "narrow the request (limit, after_id, level, view, category, params) or read it in pages. "
@@ -537,17 +595,29 @@ def _failed(outcome: Any) -> bool:
         or outcome.get("dryRun") is True and outcome.get("previewSucceeded") is False)
 
 
-if os.environ.get("REVIT_MCP_SPLIT", "").strip().lower() in ("1", "true", "yes"):
-    @mcp.tool(name="revit_read", description=catalog.tool_description("read"), annotations=READ_TOOL)
-    async def revit_read(action: str, params: dict[str, Any] | None = None, ctx: Context | None = None) -> Any:
-        return await _run(action, params, allow_read=True, allow_edit=False, ctx=ctx)
+TOOL_MODE = tool_mode()
+# The advertised schema names the values the handler accepts, so a client sees them instead of learning by error.
+Units = Literal["mm", "cm", "m", "ft", "in"]
+ExcelAction = Literal[tuple(LOCAL_EDIT)]
+WorksharingAction = Literal[tuple(catalog.WORKSHARE_ACTIONS)]
+if TOOL_MODE in ("two", "three"):
+    if TOOL_MODE == "three":
+        @mcp.tool(name="revit_read", description=catalog.tool_description("pure"), annotations=PURE_READ)
+        async def revit_read(action: str, params: dict[str, Any] | None = None, ctx: Context | None = None) -> Any:
+            return await _run(action, params, allow_read=True, allow_edit=False, ctx=ctx, allow_session=False)
 
-    @mcp.tool(name="revit_edit", description=catalog.tool_description("edit"),
-              annotations=ToolAnnotations(title="Revit (edit)", readOnlyHint=False, destructiveHint=True,
-                                          idempotentHint=False, openWorldHint=False))
-    async def revit_edit(operations: list[dict[str, Any]] | None = None, dry_run: bool = False, units: str = "mm",
-                         excel_action: str | None = None, path: str | None = None, document_id: str | None = None,
-                         operation_id: str | None = None, worksharing_action: str | None = None,
+        @mcp.tool(name="revit_session", description=catalog.tool_description("session"), annotations=SESSION_TOOL)
+        async def revit_session(action: str, params: dict[str, Any] | None = None, ctx: Context | None = None) -> Any:
+            return await _run(action, params, allow_read=False, allow_edit=False, ctx=ctx, allow_session=True)
+    else:
+        @mcp.tool(name="revit_read", description=catalog.tool_description("read"), annotations=READ_TOOL)
+        async def revit_read(action: str, params: dict[str, Any] | None = None, ctx: Context | None = None) -> Any:
+            return await _run(action, params, allow_read=True, allow_edit=False, ctx=ctx)
+
+    @mcp.tool(name="revit_edit", description=catalog.tool_description("edit"), annotations=EDIT_TOOL)
+    async def revit_edit(operations: list[dict[str, Any]] | None = None, dry_run: bool = False, units: Units = "mm",
+                         excel_action: ExcelAction | None = None, path: str | None = None, document_id: str | None = None,
+                         operation_id: str | None = None, worksharing_action: WorksharingAction | None = None,
                          worksharing_params: dict[str, Any] | None = None, discard_changes: bool = False,
                          ctx: Context | None = None) -> Any:
         """Submit an operation batch, a workbook edit, or one standalone worksharing action."""
@@ -580,6 +650,10 @@ else:
     @mcp.tool(name="revit", description=catalog.tool_description("all"), annotations=READ_WRITE)
     async def revit(action: str, params: dict[str, Any] | None = None, ctx: Context | None = None) -> Any:
         return await _run(action, params, allow_read=True, allow_edit=True, ctx=ctx)
+
+
+import mcp_extras  # noqa: E402 - registers resources and prompts on the server above
+mcp_extras.register(mcp)
 
 
 if __name__ == "__main__":

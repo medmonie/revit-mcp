@@ -66,6 +66,23 @@ internal static class Registry
         Read("electrical_wires", ElectricalExtraRead.ElectricalWires);
         Read("panel_schedule_data", ElectricalExtraRead.PanelScheduleData);
         Read("electrical_settings", ElectricalExtraRead.ElectricalSettings);
+        Read("cable_standards", CableRead.CableStandards);
+        Read("circuit_naming_schemes", CableRead.CircuitNamingSchemes);
+        Read("power_distribution", PowerRead.PowerDistribution);
+        Read("lighting", LightingRead.Lighting);
+        Read("area_volume_settings", LightingRead.AreaVolumeSettings);
+        Read("stairs_railings", StairsRailRead.StairsRailings);
+        Read("curtain_layout", CurtainWallRead.CurtainLayout);
+        Read("wall_layers", CurtainWallRead.WallLayers);
+        Read("site_topography", SiteRead.SiteTopography);
+        Read("stairs_detail", StairsDetailRead.StairsDetail);
+        Read("routing_preferences", MepSettingsRead.RoutingPreferences);
+        Read("mep_settings", MepSettingsRead.MepSettings);
+        Read("mep_size_calc", MepAnalysisRead.MepSizeCalc);
+        Read("mep_network", MepAnalysisRead.MepNetwork);
+        Read("mep_analytical_systems", MepAnalysisRead.AnalyticalSystems);
+        Read("fabrication_info", FabricationRead.FabricationInfo);
+        Read("guard_status", GuardOps.GuardStatus);
         Read("paths_of_travel", ArchCoordRead.PathsOfTravel);
         Read("coordination_models", ArchCoordRead.CoordinationModels);
         Read("count_by_category", ModelRead.CountByCategory);
@@ -77,6 +94,16 @@ internal static class Registry
         Read("get_element", ElementRead.GetElement);
         Read("get_selection", ElementRead.GetSelection);
         Read("show_elements", ElementRead.ShowElements);
+        Read("view_3d_info", CoordViewRead.View3dInfo);
+        Read("view_visibility_info", CoordViewRead.ViewVisibilityInfo);
+        Read("canvas_markers", CoordViewRead.CanvasMarkers);
+        Read("canvas_markers_clear", CoordViewRead.CanvasMarkersClear);
+        Read("rebar_constraints", StructExtrasRead.RebarConstraints);
+        Read("analytical_links", StructExtrasRead.AnalyticalLinks);
+        Read("output_setups", SheetOutputRead.OutputSetups);
+        Read("provenance", ProvenanceRead.ProvenanceList);
+        Read("material_carbon", ProvenanceRead.MaterialCarbon);
+        Read("extended_properties", ProvenanceRead.ExtendedProperties);
         // links and CAD
         Read("list_links", LinkRead.ListLinks);
         Read("get_cad_geometry", LinkRead.GetCadGeometry);
@@ -159,6 +186,7 @@ internal static class Registry
         Write("reload_latest", WorkshareActions.Reload);
         Write("relinquish", WorkshareActions.Relinquish);
         Write("checkout", WorkshareActions.Checkout);
+        Write("local_create", WorkshareActions.LocalCreate);
         // the action that changes a model or writes files
         Actions["edit"] = new ActionDef("edit", "write", EditEngine.Run);
     }

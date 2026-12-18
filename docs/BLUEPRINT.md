@@ -60,7 +60,7 @@ Revit. Nothing leaves the machine except the results returned to the client.
 
 ```
 AI client (Claude Desktop, ChatGPT desktop, Codex)
-   |  stdio: MCP tool revit (or revit_read + revit_edit with REVIT_MCP_SPLIT=1)
+   |  stdio: MCP tool revit (REVIT_MCP_TOOLS=two: revit_read + revit_edit; three: revit_read + revit_session + revit_edit, Claude Desktop default)
    v
 MCP server  revit-mcp-server.exe  (server/*.py)
    catalog.py        every action, parameter and description Claude sees; BRIDGE_VERSION; NO_DESIGN_NOTE
@@ -129,6 +129,22 @@ reach Revit only for the data they read.
 | `tests/live_audit.py` | 0.18.1 API-alignment checks on Task 04 (reads, dry runs): units of length-type specs, trial-commit dry run, rebar weight source; `run_live_audit.bat` |
 | `tests/live_p6.py` | Phase 6 live test: `run_live_p6_task04.bat` (reads, refused dry runs), `run_live_p6_scratch.bat` (links Task 04 from disk into a never-saved project: Task 04 must be closed; clash, reload, unload) |
 | `tests/run_install_claude_open.bat` | Runs `dist\RevitMcp\install.bat /claude_open`: install while Claude Desktop runs (quitting it cuts computer use) |
+| `tests/live_v049.py` | 0.49.0 in a never-saved scratch project: sheet sets, PDF / DWG export setups used by export_pdf / export_dwg, print setting, print refusals on a virtual PDF printer, image on a sheet, draw order; viewport anchors, annotation alignment, tag leader start on 2027 (refusals on 2024); files in tests\results\v049_out; `run_live_v049.bat` |
+| `tests/live_v050.py` | 0.50.0 in a never-saved scratch project: provenance stamps (created, changed, change count, by ids / operation id / summary; none for dry runs or untouched elements); embodied carbon assets (coefficient refused, new / shared / unknown / removed asset, source text, material stamped), shared parameter file and extended properties on 2027 (refusals on 2024); files in tests\results\v050_out; `run_live_v050.bat` |
+| `tests/live_v055.py` | 0.55.0 in a never-saved scratch project: area / volume settings, existing and new room areas, spatial_recenter (2027) or its refusal; then a discarded copy of Task 03 for lighting (types' photometric data, light groups, view light state); `run_live_v055.bat` |
+| `tests/live_v056.py` | 0.56.0 in a never-saved scratch project: stairs with railings, multistorey stairs to a third level, unpin / pin, stairs path (existing path refused, if_exists update), path / railing / handrail type copies, sketched railing edits, refusals, dry run; `run_live_v056.bat` |
+| `tests/live_v057.py` | 0.57.0 in a never-saved scratch project: curtain wall grid, curtain_layout, a panel changed to a wall type, mullions retyped / joined / unlocked, three-layer wall type wrapping and (2027) priority, walls by face on a generic model box, refusals, dry run; `run_live_v057.bat` |
+| `tests/live_v067.py` | 0.61.0 to 0.67.0. Part A in a new scratch project (never saved): viewport / schedule / annotation alignment, toposolid_import (CSV and LandXML in shared coordinates), OBJ / STL / SAT / DWFx / DXF exports, quality gates (save_as blocked, no file written; gates switched off at the end), activity log, MCP resources and prompts, worksharing on, workset rename / delete, local_create refusals. Part B on a Task 03 copy closed without saving: routing preferences, MEP sizes, pipe segment, fluid, sizing calculator (2027), analytical network and systems, fabrication refusals; `run_live_v067.bat` |
+| `tests/live_v060.py` | 0.60.0 on a Task 03 copy closed without saving: home runs (lighting arc, power chamfer with a via point), wire_set tick marks / conductors / arc / type, the electrical_wires read, conduit 32 to 20 mm and tray 600 / 450 / 300 mm size changes with transitions, refusals; `run_live_v060.bat` |
+| `tests/live_v059.py` | 0.59.0 in a never-saved scratch project: stairs with two runs and a landing read in detail; stairs_set dry run, tread depth, run widths, ends with a riser, desired risers, base offset, landing height, type; stairs, run and landing type copies; refusals; `run_live_v059.bat` |
+| `tests/live_v058.py` | 0.58.0 in a never-saved scratch project: toposolid from survey points, contour settings on a type copy, simplify, split; excavation by a floor and toposolid settings on 2027 (refusals on 2024); link reload and from-surface refusals, dry run; `run_live_v058.bat` |
+| `tests/live_v054.py` | 0.54.0 in a never-saved scratch project: analytical nodes (source, transformer, bus, loads), connections and refusals, voltage types in volts, area load type / boundaries / areas / loads; `run_live_v054.bat` |
+| `tests/live_v053.py` | 0.53.0 in a never-saved scratch project: cable standards and circuit cable on 2027 (refusals on 2024), circuit naming schemes on panels; `run_live_v053.bat` |
+| `tests/live_v052.py` | 0.52.0 three-tool surface over the real server (stdio, REVIT_MCP_TOOLS=three): tool list and hints, each tool's refusals, scratch project through revit_session, a level through revit_edit read back by revit_read, show_elements and qs_report through revit_session, default one tool and REVIT_MCP_SPLIT=1 two tools; `run_live_v052.bat` |
+| `tests/live_v051.py` | 0.51.0 in a never-saved scratch project: adaptive families (closed extrusion, surface, 2-point line; refusals), adaptive_place on given points (point count, non-adaptive type refused, sloped instance, box size), directshape_create (mesh type at 3 points rotated, existing type placed, single shape moved, STL through ShapeImporter with and without scale, refusals); files in tests\results\v051_out; `run_live_v051.bat` |
+| `tests/live_v048.py` | 0.48.0 in a never-saved scratch project: a floor bar's handle constrained to a host face and released, analytical link type and link between nodes, panel opening, load usages / natures on a combination, steel cope (when the template has steel framing); `run_live_v048.bat` |
+| `tests/live_v047.py` | 0.47.0 template standards in a never-saved scratch project: rebar hook / bar / cover types and shapes, covers on hosts, units, line pattern and line style, phase filter, selection set as a view filter; `run_live_v047.bat` |
+| `tests/live_v046.py` | 0.46.0 coordination views in a never-saved scratch project: section box, camera, lock, temporary isolate / hide, visibility refusals, analysis display, site location, outline zoom, canvas markers; `run_live_v046.bat` |
 | `tests/live_p89.py` | Phase 8 / 9 live test straight to the add-in: `run_live_p89_task04.bat` (dry runs, refuses other models), `run_live_p89_scratch.bat` (real runs, only in a never-saved project); output `tests\results\` |
 | `tools/gen_docs.py` | Regenerates `docs/ACTIONS.md` from the catalogue |
 | `tools/publish_release.ps1`, `release_notes.md` | GitHub release with assets |
@@ -327,6 +343,7 @@ Ids can change if Mohamed edits the file. Confirm them with `get_elements` first
 | `open_application` on a running Revit starts a second Revit | Bring Revit forward from its taskbar icon |
 | Revit's Open dialog blocks computer-use clicks; the Home page web view shows blank | Open models from File > Recent Documents |
 | File Explorer is click-only (no typing) | Navigate by double-clicking folders; screenshot each step |
+| A member documented in RevitAPI.xml is internal in the DLL (2027: ShowElementsWithOutline, SiteLocation.IsGeolocated / GetEPSGCode) | Check the reference DLL metadata (public or not) before planning; the XML alone is not the public API |
 | Chrome `file_upload` only takes device-staged files, max 3.8 MB; GitHub web upload is slow | Use `publish_to_github.bat` and `publish_release.bat` |
 | GitHub API asset upload printed empty names | Fixed in `publish_release.ps1`; verify on the expanded_assets page |
 | Access to Claude's own config folders is refused | `configure_clients.ps1` writes it; check by restarting Claude Desktop and pinging Revit |

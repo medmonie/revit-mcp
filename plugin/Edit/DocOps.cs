@@ -235,9 +235,10 @@ internal static class DocOps
     {
         var doc = c.Doc;
         string name = NeedStr(p, "filter");
-        var filter = new FilteredElementCollector(doc).OfClass(typeof(ParameterFilterElement)).Cast<ParameterFilterElement>()
+        // rule-based filters and saved selection sets (selection_set_create) are both view filters
+        var filter = new FilteredElementCollector(doc).OfClass(typeof(FilterElement)).Cast<FilterElement>()
             .FirstOrDefault(f => f.Name.Equals(name, StringComparison.OrdinalIgnoreCase))
-            ?? throw new ArgumentException($"No filter named '{name}'.");
+            ?? throw new ArgumentException($"No filter or selection set named '{name}'.");
         var views = Has(p, "views") ? StrList(p, "views", 500).Select(v => ViewOrTemplate(doc, v)).ToList()
                                      : new List<View> { Find.ViewOrActive(doc, p) };
         var done = new List<string>();
@@ -593,7 +594,7 @@ internal static class DocOps
             var lo = Corner("min"); var hi = Corner("max");
             x0 = o.Min.U + lo[0]; y0 = o.Min.V + lo[1]; x1 = o.Min.U + hi[0]; y1 = o.Min.V + hi[1];
         }
-        int columns = Int(p, "columns", Math.Max(1, (int)Math.Ceiling(Math.Sqrt(views.Count))), 1, 20);
+        int columns = IntStrict(p, "columns", Math.Max(1, (int)Math.Ceiling(Math.Sqrt(views.Count))), 1, 20);
 
         // place everything at the centre first to learn each one's size on the paper
         var placed = new List<(Element el, string name, double w, double h, bool schedule)>();

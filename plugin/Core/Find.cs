@@ -8,7 +8,7 @@ internal static class Find
 
     private static bool Same(string a, string b) => string.Equals(a?.Trim(), b?.Trim(), StringComparison.OrdinalIgnoreCase);
 
-    private static bool IsId(string s, out ElementId id)
+    internal static bool IsId(string s, out ElementId id)
     {
         id = ElementId.InvalidElementId;
         if (!long.TryParse(s, NumberStyles.Integer, CultureInfo.InvariantCulture, out long n)) return false;

@@ -50,6 +50,9 @@ internal static class AnnotationOps
 
         ElementId tagType = Has(p, "tag_type") ? Find.TypeOf(doc, Str(p, "tag_type"), null, typeof(FamilySymbol)).Id : null;
         bool leader = Flag(p, "leader", false);
+        string modeName = Choice(p, "mode", "category", "category", "multi_category", "material");
+        if (tagType != null && Has(p, "mode")) throw new ArgumentException("Give tag_type or mode, not both: a tag type already sets what it tags.");
+        var mode = modeName == "material" ? TagMode.TM_ADDBY_MATERIAL : modeName == "multi_category" ? TagMode.TM_ADDBY_MULTICATEGORY : TagMode.TM_ADDBY_CATEGORY;
         var orientation = Choice(p, "orientation", "horizontal", "horizontal", "vertical") == "vertical" ? TagOrientation.Vertical : TagOrientation.Horizontal;
         var ids = new List<long>();
         int skipped = 0;
@@ -68,7 +71,7 @@ internal static class AnnotationOps
                 }
                 var tag = tagType != null
                     ? IndependentTag.Create(doc, tagType, view.Id, new Reference(e), leader, orientation, at)
-                    : IndependentTag.Create(doc, view.Id, new Reference(e), leader, TagMode.TM_ADDBY_CATEGORY, orientation, at);
+                    : IndependentTag.Create(doc, view.Id, new Reference(e), leader, mode, orientation, at);
                 ids.Add(tag.Id.Value);
             }
             catch (Exception ex)

@@ -114,7 +114,7 @@ internal static class ModelingOps
         var doc = c.Doc;
         if (Dbl(p, "count") is double raw && (raw < 2 || raw > 200))
             throw new ArgumentException("'count' is the number of members including the original: 2 to 200.");
-        int count = Int(p, "count", 2, 2, 200);
+        int count = IntStrict(p, "count", 2, 2, 200);
         var els = c.Elements(p);
         var ids = els.Select(e => e.Id).ToList();
         var notArrayable = ids.Where(id => !LinearArray.IsElementArrayable(doc, id)).Select(id => id.Value).ToList();

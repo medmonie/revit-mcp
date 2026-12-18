@@ -248,7 +248,40 @@ internal static class MepOps
             if (d1.IsAlmostEqualTo(d2)) throw new ArgumentException($"Path points {i}, {i + 1} and {i + 2} are in a straight line: leave out the middle one.");
             if (d1.IsAlmostEqualTo(-d2)) throw new ArgumentException($"The path turns back on itself at point {i + 1}.");
         }
-        var args = new Obj(args0); args.Remove("path"); args.Remove("z"); args.Remove("from"); args.Remove("to_main"); args.Remove("slope");
+        // size changes: a point on a straight segment where the run changes to the size given; the segment is split there
+        // and the two parts joined by a transition (reducer) from the type's routing preferences
+        var changeAt = new Dictionary<int, Obj>();   // path point index -> the size from there on
+        foreach (var (ch, k) in ObjList(p, "size_changes", 50, false).Select((x, k) => (x, k + 1)))
+        {
+            var at = U.NeedPt(ch, "at", zf);
+            var size = new Obj();
+            foreach (var key in new[] { "diameter", "width", "height" }) if (Has(ch, key)) { double v = NeedDbl(ch, key); if (v <= 0) throw new ArgumentException($"size_changes[{k}].{key} must be above zero."); size[key] = v; }
+            if (size.Count == 0) throw new ArgumentException($"size_changes[{k}]: give the new diameter, or width / height.");
+            if ((kind == "conduit" || kind == "pipe") && (size.ContainsKey("width") || size.ContainsKey("height"))) throw new ArgumentException($"size_changes[{k}]: a {kind} takes a diameter.");
+            if (kind == "cable_tray" && size.ContainsKey("diameter")) throw new ArgumentException($"size_changes[{k}]: a cable tray takes width / height.");
+            if (pts.Any(q => new XYZ(q.X - at.X, q.Y - at.Y, 0).GetLength() < U.Mm(50)))
+                throw new ArgumentException($"size_changes[{k}] is within 50 mm of a path point: move it along the segment.");
+            int seg = -1; XYZ on = null;
+            for (int i = 1; i < pts.Count && seg < 0; i++)
+            {
+                XYZ a = pts[i - 1], b = pts[i];
+                var ab = b - a; double t = (new XYZ(at.X, at.Y, a.Z) - a).DotProduct(new XYZ(ab.X, ab.Y, 0)) / Math.Max(1e-9, new XYZ(ab.X, ab.Y, 0).DotProduct(new XYZ(ab.X, ab.Y, 0)));
+                if (t <= 0 || t >= 1) continue;
+                var q = a + ab * t;
+                if (new XYZ(q.X - at.X, q.Y - at.Y, 0).GetLength() > U.Mm(5)) continue;
+                if (q.DistanceTo(a) < U.Mm(50) || q.DistanceTo(b) < U.Mm(50)) throw new ArgumentException($"size_changes[{k}] is within 50 mm of a path point: move it along the segment.");
+                seg = i; on = q;
+            }
+            if (seg < 0) throw new ArgumentException($"size_changes[{k}]: the point is not on a straight segment of the path (in plan, within 5 mm).");
+            if (src != null && seg == 1) throw new ArgumentException($"size_changes[{k}] is on the segment that leaves the connector: put it on a later segment.");
+            pts.Insert(seg, on);
+            // indices of later changes shift by one
+            var shifted = changeAt.Where(kv => kv.Key >= seg).ToList();
+            foreach (var kv in shifted) changeAt.Remove(kv.Key);
+            foreach (var kv in shifted) changeAt[kv.Key + 1] = kv.Value;
+            changeAt[seg] = size;
+        }
+        var args = new Obj(args0); args.Remove("path"); args.Remove("z"); args.Remove("from"); args.Remove("to_main"); args.Remove("slope"); args.Remove("size_changes");
         MEPCurve firstRun = null;
         int firstSeg = 1;
         if (src != null)
@@ -279,11 +312,37 @@ internal static class MepOps
         if (firstRun != null)
             ((List<Obj>)created["items"]).Insert(0, new Obj { ["id"] = firstRun.Id.Value, ["start"] = U.Xyz(pts[0]), ["end"] = U.Xyz(pts[1]), ["size"] = MepRead.Size(firstRun).text });
         var fittings = new List<long>();
+        var transitions = new List<object>();
+        if (changeAt.Count > 0)
+        {
+            // segment j runs from point j-1 to point j (ids[j-1]); a change at point m sizes segments m+1 onwards
+            var sizeNow = new Obj();
+            foreach (var key in new[] { "diameter", "width", "height" }) if (args.TryGetValue(key, out var v0)) sizeNow[key] = v0;
+            for (int j = 1; j <= ids.Count; j++)
+            {
+                if (changeAt.TryGetValue(j - 1, out var ch)) foreach (var kv in ch) sizeNow[kv.Key] = kv.Value;
+                if (!changeAt.Keys.Any(m => m < j)) continue;
+                var run = (MEPCurve)doc.GetElement(ids[j - 1]);
+                Size(c, run, kind, sizeNow.TryGetValue("diameter", out var d) ? Convert.ToDouble(d, CultureInfo.InvariantCulture) : (double?)null,
+                     sizeNow.TryGetValue("width", out var ww) ? Convert.ToDouble(ww, CultureInfo.InvariantCulture) : (double?)null,
+                     sizeNow.TryGetValue("height", out var hh) ? Convert.ToDouble(hh, CultureInfo.InvariantCulture) : (double?)null, doc.GetElement(run.GetTypeId())?.Name);
+            }
+            foreach (var key in new[] { "diameter", "width", "height" }) if (sizeNow.TryGetValue(key, out var v1)) args[key] = v1;
+            doc.Regenerate();
+        }
         for (int i = 0; i + 1 < ids.Count; i++)
         {
             Element a = doc.GetElement(ids[i]), b = doc.GetElement(ids[i + 1]);
             var ca = Nearest(a, pts[i + 1]); var cb = Nearest(b, pts[i + 1]);
             FamilyInstance f;
+            if (changeAt.ContainsKey(i + 1))
+            {
+                try { f = doc.Create.NewTransitionFitting(ca, cb); }
+                catch (Exception ex) { throw new InvalidOperationException($"No transition at the size change at path point {i + 2}: {ex.Message} Check the type's routing preferences (a transition for these sizes)."); }
+                fittings.Add(f.Id.Value);
+                transitions.Add(new { fitting = f.Id.Value, at = U.Xyz(pts[i + 1]), from = MepRead.Size((MEPCurve)a).text, to = MepRead.Size((MEPCurve)b).text });
+                continue;
+            }
             try { f = doc.Create.NewElbowFitting(ca, cb); }
             catch (Exception first)
             {
@@ -316,6 +375,12 @@ internal static class MepOps
         }
         doc.Regenerate();
         created["fittings"] = fittings;
+        if (changeAt.Count > 0)
+        {
+            created["transitions"] = transitions;
+            foreach (var it in (List<Obj>)created["items"])
+                if (doc.GetElement(new ElementId((long)it["id"])) is MEPCurve mc) it["size"] = MepRead.Size(mc).text;
+        }
         if (src != null)
         {
             if (!src.IsConnected)

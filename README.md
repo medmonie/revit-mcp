@@ -1,6 +1,6 @@
 # Revit MCP bridge
 
-**Version 0.44 · Autodesk Revit 2027 and 2024 · Windows**
+**Version 0.67 · Autodesk Revit 2027 and 2024 · Windows**
 
 Lets Claude work in the model that is open in Revit on this computer: read it, measure it, check it, and, after you allow
 it once per Revit session, build and fix it. One tool covers modelling, editing, quantity surveying, model QA, CAD to
@@ -61,7 +61,7 @@ the package includes the MCP server as one exe, so no Python, no .NET SDK and no
 3. Start Claude Desktop again.
 4. Start Revit. The first time it asks whether to load the unsigned add-in: choose **Always Load**. A panel
    **MCP Bridge** appears on the **Add-Ins** tab.
-5. Open a model and ask: *"Ping Revit and tell me which model is open."* The answer shows the add-in version (0.44.0),
+5. Open a model and ask: *"Ping Revit and tell me which model is open."* The answer shows the add-in version (0.46.0),
    the Revit version, and the active model's `documentId`.
 
 **ChatGPT desktop app.** It shares Codex's settings file (`~/.codex/config.toml`), so the `revit` entry that
@@ -161,8 +161,13 @@ Buttons on **Add-Ins > MCP Bridge**:
 | **Allow Editing** | Allows editing for this session without the dialog. |
 | **Stop Editing** | Switches editing off again. Reading keeps working. |
 
-> **Read-only from the Claude side.** Set the environment variable `REVIT_MCP_SPLIT=1` for the server: Claude then
-> shows two tools, `revit_read` and `revit_edit`, which you can allow separately.
+> **Three tools in Claude Desktop (0.52).** The installer gives Claude Desktop's `revit` entry
+> `REVIT_MCP_TOOLS = "three"` (unless the entry already sets `REVIT_MCP_TOOLS` or `REVIT_MCP_SPLIT`): Claude then shows
+> `revit_read` (changes nothing in Revit or on disk, marked read-only, so it can be always allowed), `revit_session`
+> (open / close / new models, batch reads, selection and zoom, markers and previews, watches, picks, `select_revit`, and
+> the report workbooks, which replace a file only with `overwrite: true`) and `revit_edit` (model changes, Excel
+> write-back, worksharing). `REVIT_MCP_TOOLS = "two"` (or the older `REVIT_MCP_SPLIT=1`) gives `revit_read` and
+> `revit_edit`; `"one"` the single `revit` tool. Codex, ChatGPT, Gemini CLI and Antigravity keep two tools.
 
 > **Tool description size.** The description Claude receives lists every action and edit operation by name with its
 > parameter names (about 28,000 characters, carried by every conversation). Claude asks `help` for what an action
@@ -458,6 +463,7 @@ geometry; cover is to the outer face of the outermost bar. Review the bars in a 
 | "Show panel PP-B1-G's schedule: spares, spaces and phase balance." | `panel_schedule_data` |
 | "Which panel feeds which, from SMDB down?" | `electrical_circuits` (panelTree) |
 | "A cable tray along this path, teed into the main tray." | `mep_route` with `kind` cable_tray and `to_main` (or `mep_connect`) |
+| "A 32 mm conduit that reduces to 20 mm halfway along." | `mep_route` with `kind` conduit, `diameter` 32 and `size_changes` [{at, diameter: 20}] |
 | "MEP quantities to Excel: lengths by system, size and type, fittings, insulation, circuits." | `mep_report` with `path` |
 
 ### 4.11 Model management
@@ -499,7 +505,7 @@ geometry; cover is to the outer face of the outermost bar. Review the bars in a 
 
 ## 5. Feature reference
 
-One tool, `revit(action, params)`: 94 read actions, 10 server actions, 4 worksharing actions and 240 edit operations inside the single `edit`
+One tool, `revit(action, params)`: 121 read actions, 10 server actions, 5 worksharing actions and 348 edit operations inside the single `edit`
 action. Parameters for every one: [docs/ACTIONS.md](docs/ACTIONS.md).
 
 ### 5.1 Read actions (never change the model)
@@ -510,6 +516,7 @@ action. Parameters for every one: [docs/ACTIONS.md](docs/ACTIONS.md).
 | | `get_project_info` | Title, path, workshared / read-only, project information, phases, structural counts |
 | | `list_levels`, `list_grids` | Levels by elevation; grids with end points (arc grids with mid point and radius); also of a link |
 | | `list_views`, `list_sheets` | Views by type, level, scale; sheets with their views |
+| | `output_setups` | Saved sheet sets, PDF / DWG export setups, print settings, current printer |
 | | `count_by_category` | Elements per category, largest first; also inside a link |
 | | `list_types` | Types of a category with instance counts (the names edit operations use); also of a link |
 | | `list_materials` | Materials and their class |
@@ -517,7 +524,9 @@ action. Parameters for every one: [docs/ACTIONS.md](docs/ACTIONS.md).
 | Elements | `get_elements` | Elements by category, id, type, level or view: location and the parameters you name; with `link`, a linked model's elements in host coordinates |
 | | `get_element` | One element in full: every parameter, location, bounding box, host; also inside a link |
 | | `get_selection` | Your current selection |
-| | `show_elements` | Selects and zooms to elements (changes the view only) |
+| | `show_elements` | Selects and zooms to elements (changes the view only); `outline` zooms to their box plus a margin |
+| Coordination views | `view_3d_info`, `view_visibility_info` | A 3D view's section box, camera, lock, temporary hide / isolate; workset and link visibility per view or template |
+| | `canvas_markers`, `canvas_markers_clear` | Image markers at points in a view (session graphics, never saved) |
 | Links and CAD | `list_links` | Revit links (path, loaded, IFC, transform) and linked / imported CAD files |
 | | `get_coordinates` | Base points, survey point, internal origin, true north, site; for a link, whether shared coordinates agree |
 | | `link_clashes` | Hard clashes with a Revit / IFC link: pairs, volume, point, by category pair |
@@ -535,13 +544,21 @@ action. Parameters for every one: [docs/ACTIONS.md](docs/ACTIONS.md).
 | | `mep_crossings` | MEP runs passing through beams, walls, slabs, columns (MEP and structure links) |
 | MEP | `mep_systems`, `mep_quantities` | Systems; run lengths by size / type / system; fittings and equipment counts |
 | Spaces, analysis | `list_spaces` | Rooms, areas, spaces: area, volume, unplaced / not enclosed |
-| | `analytical_model`, `list_loads` | Analytical members / panels, releases; load cases, combinations, loads |
+| | `analytical_model`, `list_loads` | Analytical members / panels, releases; load cases, combinations, usages, natures, loads |
+| | `analytical_links`, `rebar_constraints` | Analytical nodes, links and link types (fixity); rebar handles with their current, preferred and candidate constraints |
 | | `steel_connections` | Steel connections: type, members, approval; connection and approval types loaded |
 | | `paths_of_travel`, `coordination_models` | Paths of travel and their lengths; Navisworks coordination models (2027) |
 | MEP / HVAC checks | `mep_flow`, `mep_connectivity`, `air_terminals` | Revit's flow / velocity / friction / pressure drop with limits you give; open ends and elements in no system; terminals vs space airflow |
 | | `mep_insulation` | Insulation and lining per duct / pipe / fitting / accessory: type, thickness, totals by type, elements with none |
 | | `electrical_circuits` | Panels, circuits and their loads (per phase) as Revit computes them; the panel feed tree; loads on no circuit |
 | | `electrical_wires`, `panel_schedule_data`, `electrical_settings` | Wires by type and view; panel schedule slots, spares / spaces and phase totals; voltages, distribution systems, wire types, load classifications, demand factors, circuit naming |
+| | `cable_standards` (2027), `circuit_naming_schemes` | Conductor materials, insulation, temperature ratings, conductor and cable sizes, cable types; circuit naming schemes, the default and each panel's
+| | `power_distribution` | Electrical analytical model: nodes and what feeds what, loads and currents; area-based load types, load areas and loads
+| | `lighting`, `area_volume_settings` | Light groups and per-view light state; photometric data of lighting fixture types; area and volume computation settings
+| | `stairs_railings` | Stairs, multistorey stairs, stairs paths, railings, and the railing, rail and stairs path types
+| | `stairs_detail` | Stairs with their runs and landings as Revit computed them; stairs, run and landing types with every editable value
+| | `curtain_layout`, `wall_layers` | Curtain panels and mullions of a curtain wall or system; wall type layer wrapping and priorities
+| | `site_topography` | Toposolids, types and contours, topography surfaces and links, toposolid settings (2027)
 | Documents | `list_documents`, `model_files` | Open models (document_id to read any of them); file facts of a folder without opening |
 | | `model_open`, `model_close`, `model_new` | Open (workshared always detached), close what Claude opened, new scratch project; never saves |
 | | `batch_read` | One read over many files: open in the background, read, close without saving |
@@ -559,6 +576,8 @@ action. Parameters for every one: [docs/ACTIONS.md](docs/ACTIONS.md).
 | | `list_parameters` | Project / shared parameters with GUID, data type, group, binding and categories; shared parameter file contents |
 | | `list_worksets` | Worksets, and per element: workset, checkout status, owner, creator, last changed by |
 | | `list_phases` | Phases, phase filters, design option sets and options |
+| | `provenance` | Which MCP edit created or last changed elements (stamped inside the model on every committed edit) |
+| | `material_carbon`, `extended_properties` (2027) | Materials' embodied carbon assets; extended properties links |
 | Detailing and documentation | `list_documentation` | View templates, filters, revisions, scope boxes, title blocks |
 | | `list_detailing` | Line styles, filled region types, detail components, detail groups, drafting views and legends (this model or another open one) |
 | Groups, assemblies and geometry | `list_groups`, `list_assemblies` | Group types with instances and members; assemblies with members and their views |
@@ -611,8 +630,9 @@ action. Parameters for every one: [docs/ACTIONS.md](docs/ACTIONS.md).
 | Reinforcement | `rebar_column`, `rebar_beam`, `rebar_footing`, `rebar_area`, `path_reinforcement`, `fabric_area`, `fabric_sheet_place`, `rebar_hooks`, `coupler_place`, `rebar_annotate`, `rebar_numbering`, `splice_type_create` and `rebar_splice` (2027) | Column bars (laps, top bends, footing feet) and zoned ties, slanted columns too; beam bars anchored into supports, lapped past stock length, zoned stirrups, sloped and curved beams too; footing meshes with optional U bars; slab area reinforcement. All values from the engineer (no defaults, no code checks) |
 | | `rebar_from_curves` | Bars along the engineer's centrelines in any host: planar sets (count or spacing) or free-form bars |
 | | `rebar_from_shape`, `reinforcement_to_bars`, `rebar_split` (2027) | Bars of a named shape fitted into a box, as sets; area / path systems to editable sets; split a set by bar positions |
-| | `bending_detail_place`, `tag_edit`, `tag_by_example` (2027) | Bending details of bars in a view; tag heads, leaders, elbows, free ends; tags copied from an example |
+| | `bending_detail_place`, `tag_edit`, `tag_by_example` (2027) | Bending details of bars in a view; tag heads, leaders, elbows, free ends, leader start (2027), room tags back to their reference point (2027); tags copied from an example |
 | | `crank_type_create`, `rebar_crank_set`, `numbering_schema_create` (2027) | Crank types and cranks on bar ends (refused where Revit cannot form them); numbering schemas into a parameter, chosen by a view filter |
+| | `rebar_constraint_set` | A bar handle constrained to a host face, the cover or another bar at the distance given, or the constraint removed |
 | From CAD | `columns_from_cad` | Columns from outlines, typed by size, rotated, missing sizes created |
 | | `grids_from_cad` | Grids from grid lines |
 | | `beams_from_cad`, `walls_from_cad` | Beams / walls from pairs of edge lines or concentric arcs, typed by width |
@@ -624,12 +644,15 @@ action. Parameters for every one: [docs/ACTIONS.md](docs/ACTIONS.md).
 | | `join_overlaps` | Join measured pairs when both elements meet the filters. Coincidence, containment and failed measurements go to review. |
 | | `family_load` | Load an .rfa file |
 | | `family_create` | New parametric family from a spec (any template, wall- / face-based too): reference planes, labelled / equal dimensions, extrusions, revolutions, blends, sweeps and voids locked to the planes, visibility and material parameters, nested families, size tables, openings on a hosted template's host, types; flexed on every type, then saved and loaded |
+| | `adaptive_family_create`, `adaptive_place` | Simple adaptive families (placement points, curve, extrusion or surface); adaptive components placed on your points |
+| | `directshape_create` | Native elements from SAT / STEP / STL / OBJ / 3DM / SKP files or a mesh, as DirectShape types placed at points |
 | | `flip`, `end_join` | Flip facing / hand / work plane / wall; allow or disallow end joins, framing end extensions |
 | | `family_place_hosted` | Face-based families on a host face; work-plane-based families on a level or reference plane |
 | Groups and assemblies | `group_create`, `group_place`, `ungroup` | Model / detail groups; place model groups at points; ungroup |
 | | `assembly_create`, `assembly_views` | Assemblies; 3D, elevation / section views, parts list, take-off and sheet of an assembly |
 | Standards and data | `global_parameter_create`, `global_parameter_set`, `global_parameter_associate` | Global parameters: create, value or formula, drive element / type parameters |
 | | `material_asset_set` | Structural / thermal asset values and appearance colour of a material |
+| | `material_carbon_set`, `shared_parameter_file_write` (2027) | Embodied carbon assets on materials (assign, share, new empty, remove; the coefficient is entered in Revit); shared parameter file from the model |
 | Materials | `fix_materials` | Materials by rule, on the type where safe, else per element, verified |
 | | `family_material_set` | One material on every solid of chosen families |
 | | `family_material_link` | Link the families' solids to Structural Material |
@@ -656,8 +679,15 @@ action. Parameters for every one: [docs/ACTIONS.md](docs/ACTIONS.md).
 | | `mep_fixture_place` | Plumbing fixtures, sprinklers, electrical / lighting / low-voltage devices at points: level, ceiling plane or wall face (host or link); optionally connected to a main |
 | | `electrical_circuit_create`, `electrical_circuit_edit`, `electrical_panel_set` | Circuits from the engineer's list (loads, panel, rating, load name); change them; panel distribution system and name |
 | | `panel_schedule_create`, `panel_schedule_edit` | Panel schedules from a template, placed on a sheet; spares, spaces, locked and moved slots |
-| | `wire_create`, `circuit_path_set` | Wires between devices in plan views; circuit path mode / custom path for circuit lengths |
+| | `wire_create`, `wire_set`, `circuit_path_set` | Wires between devices and home runs in plan views; tick marks, conductors, type and arc / chamfer of placed wires; circuit path mode / custom path for circuit lengths |
 | | `load_classification_set`, `demand_factor_set`, `electrical_settings_add` | Load classifications and demand factors with the engineer's values; voltage types and distribution systems |
+| | `cable_standards_create`, `circuit_cable_set` (2027), `circuit_naming_scheme_set` | Cable standards from the office standard and cable type / size on circuits; circuit naming schemes, project default, per panel
+| | `power_node_create`, `power_node_connect`, `area_load_type_create`, `area_load_boundary_create`, `area_load_create` | Early-stage power distribution: analytical nodes fed from each other, area-based load types, boundaries, load areas and loads
+| | `light_group_set`, `light_view_set`, `light_type_set`, `area_volume_settings_set`, `spatial_recenter` | Light groups and their on / off / dimmer per view; photometric data of fixture types (intensity, colour, loss factor, IES file, shape); volume computation and room boundary location; recenter rooms, spaces and areas (2027)
+| | `multistory_stairs_create`, `multistory_stairs_set`, `stairs_path_create`, `stairs_path_type_set`, `railing_type_set`, `rail_type_set`, `railing_set` | Multistorey stairs and their levels; stairs paths and path types; railing types (top rail, handrails, baluster per tread), top rail / handrail types; editing placed railings
+| | `stairs_set`, `stairs_type_set`, `stairs_run_type_set`, `stairs_landing_type_set` | Edit placed stairs (risers, tread depth, type, offsets, run widths, begins / ends with a riser, landing heights) in the stairs edit scope; stairs types (riser / tread / width limits, run and landing types, end connection, calculation rules), run types (treads, risers, nosing, profiles, materials, monolithic depth and underside) and landing types
+| | `curtain_panel_set`, `mullion_set`, `wall_layers_set`, `face_wall_create` | Curtain panel and mullion types, join / break, lock; wall layer wrapping and priorities (2027); walls by face on masses
+| | `toposolid_contours_set`, `toposolid_split`, `toposolid_simplify`, `toposolid_from_surface`, `toposolid_excavate`, `toposolid_settings_set`, `topography_link_reload` | Toposolid contours, split, simplify, from a topography surface; excavation and settings (2027); topography link reload
 | MEP | `mep_run_create` | Straight ducts, pipes, cable trays and conduits between points with given types, systems and sizes |
 | | `mep_flex_create`, `mep_placeholder_create`, `mep_placeholder_convert` | Flex ducts / pipes through points, connected to terminals or open ends; duct / pipe placeholders for early layout and their conversion with fittings |
 | Rooms and spaces | `room_create`, `room_separation` | Rooms or spaces at points (names, numbers) or in every enclosed region; separation lines |
@@ -672,13 +702,27 @@ action. Parameters for every one: [docs/ACTIONS.md](docs/ACTIONS.md).
 | | `roof_edge_create`, `roof_extrusion_create`, `curtain_system_create` | Fascias and gutters on roof eaves; extrusion roofs; curtain systems on mass faces |
 | | `sketch_edit`, `scope_box_assign`, `path_of_travel_create`, `fill_pattern_create` | Replace an element's sketch; scope boxes on views and grids; paths of travel; fill patterns |
 | Steel | `steel_connection_create`, `steel_connection_edit` | Steel connections of the engineer's chosen types between members; type, approval, members |
+| | `steel_coping_set` | Copes on steel beams and columns around the cutters given; coping distance |
 | Coordination | `coordination_model_link`, `coordination_model_manage`, `coordination_model_override` | Revit 2027: link, reload, unload Navisworks NWC / NWD; visibility, colour, transparency per view |
 | Analytical model and loads | `analytical_member_create`, `analytical_panel_create` | Analytical members and panels, associated with physical elements |
 | | `load_case_create`, `load_combination_create`, `load_place` | Load cases; combinations from given factors; point, line and area loads with given values on analytical elements |
+| | `analytical_link_create`, `analytical_link_type_set`, `analytical_opening_create` | Analytical links between nodes; link types with their fixity; openings in analytical panels |
+| | `load_usage_create`, `load_nature_create` | Load usages (for combinations) and load natures by name |
 | Links | `cad_link`, `revit_link`, `link_reload`, `link_unload`, `link_set` | Link or import DWG / DXF; link a Revit model; reload (also from another file), unload, pin, overlay / attachment, path type |
-| Export and save | `export_dwg`, `export_pdf`, `export_ifc`, `export_nwc`, `export_image`, `export_schedule` | Views and sheet sets by number pattern with file names from a template; IFC, NWC, PNG, CSV |
+| Export and save | `export_dwg`, `export_pdf`, `export_ifc`, `export_nwc`, `export_image`, `export_schedule` | Views and sheet sets by number pattern with file names from a template, optionally with a saved setup; IFC, NWC, PNG, CSV |
+| | `export_setup_create`, `print_setting_create`, `print` | Saved PDF / DWG export setups; saved print settings; print a sheet set to a file or a printer |
+| Sheets | `sheet_set_create`, `image_place`, `draw_order` | Saved sheet sets; images (logos, key plans) on views and sheets; detail draw order |
+| | `viewport_align`, `annotation_align` (2027) | Viewports placed by their centre / corner / view origin; tags and text lined up on an edge |
 | | `export_dwf`, `export_dgn`, `export_fbx`, `export_gbxml` | DWF (merged or per view), DGN per view, FBX of a 3D view, gbXML |
 | | `save`, `save_as` | Save; save as (not for workshared models) |
+| Coordination views | `view_3d_set` | 3D view section box (a box or around elements), camera, lock / unlock, zoom |
+| | `view_temporary` | Temporary hide / isolate by elements or categories, or reset |
+| | `view_visibility_set`, `workset_default_visibility_set` | Workset visibility and link display (by host view / by linked view) per view or template; 'visible in all views' |
+| | `analysis_display`, `analysis_display_clear` | Engineer's values shown as analysis results (markers or coloured faces, AVF) |
+| | `site_location_set` | Latitude / longitude, time zone, place, geographic coordinate system |
+| Template standards | `rebar_standards_create`, `rebar_cover_set` | Office bar, hook and cover types and rebar shapes by segments; cover types on hosts |
+| | `units_set`, `object_style_set`, `line_pattern_create` | Project units; object styles, subcategories and line styles; line patterns |
+| | `phase_filter_create`, `selection_set_create` | Phase filters; saved selection sets (usable by `filter_apply`) |
 
 ---
 

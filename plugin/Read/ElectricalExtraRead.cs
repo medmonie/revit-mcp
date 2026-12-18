@@ -6,7 +6,6 @@ namespace RevitMcpBridge;
 /// distribution systems, wire types, load classifications, demand factors, circuit naming). Reads only.</summary>
 internal static class ElectricalExtraRead
 {
-    private static double Volts(double v) => Math.Round(UnitUtils.ConvertFromInternalUnits(v, UnitTypeId.Volts), 2);
     private static double Amps(double v) => Math.Round(UnitUtils.ConvertFromInternalUnits(v, UnitTypeId.Amperes), 2);
 
     /// <summary>Wires: type, wiring type, view, the circuits they show, conductors, vertices, length; totals by type and view.</summary>
@@ -35,6 +34,7 @@ internal static class ElectricalExtraRead
                 ["panel"] = sys.Select(i => (doc.GetElement(new ElementId(i)) as ElectricalSystem)?.PanelName).FirstOrDefault(),
                 ["hot"] = w.HotConductorNum, ["neutral"] = w.NeutralConductorNum, ["ground"] = w.GroundConductorNum,
                 ["vertices"] = w.NumberOfVertices, ["length"] = U.Out(len),
+                ["homeRun"] = ElectricalExtraOps.OpenEnds(w) > 0, ["tickMarks"] = ElectricalExtraOps.TickMarks(w),
             });
         }
         return new
@@ -131,7 +131,7 @@ internal static class ElectricalExtraRead
         var es = ElectricalSetting.GetElectricalSettings(doc);
         var volts = new List<object>();
         foreach (VoltageType vt in es.VoltageTypes)
-            volts.Add(new { id = vt.Id.Value, name = vt.Name, volts = Volts(vt.ActualValue), min = Volts(vt.MinValue), max = Volts(vt.MaxValue), inUse = vt.IsInUse });
+            volts.Add(new { id = vt.Id.Value, name = vt.Name, volts = Math.Round(vt.ActualValue, 2), min = Math.Round(vt.MinValue, 2), max = Math.Round(vt.MaxValue, 2), inUse = vt.IsInUse });
         var dists = new List<object>();
         foreach (DistributionSysType d in es.DistributionSysTypes)
             dists.Add(new { id = d.Id.Value, name = d.Name, phase = d.ElectricalPhase.ToString(), configuration = d.ElectricalPhaseConfiguration.ToString(),

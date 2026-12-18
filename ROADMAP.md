@@ -293,6 +293,52 @@ subcategories. Nothing is designed.
 Next: steel connections on a steel model; link a real NWC / NWD. Not possible via the API: calculated schedule
 fields (added to the list below).
 
+## Phase 24 - API gap report build (0.46.0 to 0.52.0; Mohamed 2026-12-13: G1 to G10, G25 to G35, G46)
+
+From the [Revit API vs Revit MCP gap report](https://claude.ai/artifact/T2hRC6Z6H4Wd8TgkAvTnZx) (13 Dec 2026). One
+version per row; each gets a handoff file and a live test in a scratch project.
+
+| Feature | Read / edit | Priority | Effort | Status |
+|---|---|---|---|---|
+| 0.46.0 Coordination views (G1 to G6): 3D section box, camera, lock, zoom; temporary isolate / hide; workset and link visibility per view; default workset visibility; analysis results display (AVF); site location; outline zoom; in-canvas markers | Read + Edit | High | M | Done 0.46.0, tested 2024 and 2027 (view_3d_set, view_3d_info, view_temporary, view_visibility_set, view_visibility_info, workset_default_visibility_set, analysis_display, analysis_display_clear, site_location_set, canvas_markers, show_elements outline). Not possible: 2027 ShowElementsWithOutline and EPSG / geolocation reads (internal in the API) |
+| 0.47.0 Rebar bar, hook and cover types and shapes (G7); units, object styles, line patterns, phase filters, selection sets (G29 to G31) | Edit | High | M | Built and live tested 0.47.0 (rebar_standards_create, rebar_cover_set, units_set, object_style_set, line_pattern_create, phase_filter_create, selection_set_create; filter_apply takes selection sets) |
+| 0.48.0 Rebar constraints, analytical links and openings, load usages, steel cope (G8 to G10) | Edit | Medium | M | Built and live tested 0.48.0 (rebar_constraint_set, rebar_constraints, analytical_link_create, analytical_link_type_set, analytical_opening_create, analytical_links, load_usage_create, load_nature_create, steel_coping_set; combinations take usages) |
+| 0.49.0 Sheet sets, print and export setups, images, viewport anchors, draw order and alignment, 2027 tag leaders (G25 to G28) | Edit | Medium | M | Built and live tested 0.49.0 (Revit 2024 32/32, Revit 2027 36/36; sheet_set_create, export_setup_create, print_setting_create, print, image_place, draw_order, viewport_align and annotation_align on 2027, tag_edit leader_start / reset_to_reference on 2027, output_setups; export_pdf / export_dwg take a setup) |
+| 0.50.0 Provenance stamp (extensible storage, G32: taken out of "out of scope" by Mohamed's request); 2027 embodied carbon and shared parameter file (G33) | Edit | Medium | M | Built and live tested 0.50.0 (Revit 2024 16/16, Revit 2027 25/25; provenance stamp by a model updater inside each MCP edit, provenance read; material_carbon_set assigns / creates / removes carbon assets (Revit 2027 API cannot set the coefficient: entered in Revit), shared_parameter_file_write, material_carbon, extended_properties on 2027; extended properties links are made in the Revit UI) |
+| 0.51.0 Adaptive components; DirectShape types and imports (G34, G35) | Edit | Low | M | Built and live tested 0.51.0 (Revit 2024 26/26, Revit 2027 26/26; adaptive_family_create, adaptive_place, directshape_create from mesh or SAT / STEP / STL / OBJ / 3DM / SKP, types placed at points, engineer-given scale) |
+| 0.52.0 Three-tool MCP surface: revit_read (readOnlyHint), revit_session, revit_edit (G46) | Server | Medium | M | Built and live tested 0.52.0 (Revit 2024 18/18, Revit 2027 18/18; REVIT_MCP_TOOLS=three, the default for Claude Desktop; each tool refuses the others' actions) |
+
+## Phase 25 - API gap report build 2 (0.53.0 to 0.60.0; Mohamed 2026-12-14: G16 to G24, then stairs editing and electrical drafting)
+
+From the [Revit API vs Revit MCP gap report](https://claude.ai/artifact/T2hRC6Z6H4Wd8TgkAvTnZx). One version per row; each gets a
+handoff file and a live test in a scratch project.
+
+| Feature | Read / edit | Priority | Effort | Status |
+|---|---|---|---|---|
+| 0.53.0 Cable types (2027) and circuit naming schemes (G16, G17) | Read + Edit | Medium | M | Built and live tested 0.53.0 (Revit 2024 17/17, Revit 2027 28/28; cable_standards, cable_standards_create, circuit_cable_set on 2027; circuit_naming_schemes, circuit_naming_scheme_set) |
+| 0.54.0 Electrical analytical model: nodes, area-based loads (G18) | Read + Edit | Medium | M | Built and live tested 0.54.0 (Revit 2024 25/25, Revit 2027 29/29; power_distribution, power_node_create, power_node_connect, area_load_type_create, area_load_boundary_create, area_load_create; voltage-type unit fix) |
+| 0.55.0 Lighting (G19); area and volume settings, room recenter (G24) | Read + Edit | Medium | M | Built and live tested 0.55.0 (Revit 2024 29/29; Revit 2027 13/13 settings part and 17/17 lighting part (lighting from the run before the last area / volume change, code unchanged); lighting, light_group_set, light_view_set, light_type_set, area_volume_settings, area_volume_settings_set, spatial_recenter on 2027) |
+| 0.56.0 Railings, multistorey stairs, stairs paths (G20) | Read + Edit | Medium | M | Built and live tested 0.56.0 (Revit 2024 23/23, Revit 2027 23/23; stairs_railings, multistory_stairs_create / _set, stairs_path_create, stairs_path_type_set, railing_type_set, rail_type_set, railing_set) |
+| 0.57.0 Curtain panels and mullions (G21); wall wrapping, layer priority, face walls (G22) | Read + Edit | Medium | M | Built and live tested 0.57.0 (Revit 2024 17/17, Revit 2027 17/17; curtain_layout, wall_layers, curtain_panel_set, mullion_set, wall_layers_set (priority on 2027), face_wall_create) |
+| 0.58.0 Site and topography (G23) | Read + Edit | Low | M | Built and live tested 0.58.0 (Revit 2024 19/19, Revit 2027 23/23; site_topography, toposolid_contours_set, toposolid_split, toposolid_simplify, toposolid_from_surface, toposolid_excavate and toposolid_settings_set on 2027, topography_link_reload. Not possible: creating a topography link (API)) |
+| 0.59.0 Stairs editing (follow-up to G20, Mohamed 2026-12-14) | Read + Edit | Medium | M | Built and live tested 0.59.0 (Revit 2024 28/28, Revit 2027 28/28; stairs_detail, stairs_set, stairs_type_set, stairs_run_type_set, stairs_landing_type_set. Not possible: construction method, run type total depth, calculator on / off flag (API)) |
+| 0.60.0 Home runs, tick marks, run size changes (electrical follow-up, Mohamed 2026-12-14) | Edit | Medium | S | Built and live tested 0.60.0 (Revit 2024 21/21, Revit 2027 21/21; wire_create home_run, wire_set, electrical_wires homeRun / tickMarks, mep_route size_changes) |
+
+## Phase 26 - API gap report build 3 (0.61.0 to 0.67.0; Mohamed 2026-12-18: G11 to G15, G38, G40, G44, G45, G48, complete G23 and G27)
+
+All seven versions were live tested together with tests/live_v067.py on Revit 2024 and 2027 (scratch project plus a
+Task 03 copy closed without saving).
+
+| Feature | Read / edit | Priority | Effort | Status |
+|---|---|---|---|---|
+| 0.61.0 Routing preferences and MEP size tables, pipe segments, fluids (G11, G12) | Read + Edit | Medium | M | Built and live tested (0.67.0 run: Revit 2024 79/79, Revit 2027 79/79) (routing_preferences, mep_settings, routing_preference_set, mep_sizes_set, pipe_segment_create, fluid_set) |
+| 0.62.0 Sizing calculator (2027) and MEP analytical network and systems (G13, G14) | Read + Edit | Medium | M | Built and live tested (0.67.0 run: Revit 2024 79/79, Revit 2027 79/79) (mep_size_calc 2027, mep_network, mep_analytical_systems, analytical_system_create, zone_equipment_create, systems_analysis_report, hvac_loads_report 2027) |
+| 0.63.0 Fabrication (G15) | Read + Edit | Low | M | Built; live tested reads and refusals only (no fabrication configuration installed on the test PC) |
+| 0.64.0 Workshare administration and local files (G38); OBJ, STL, SAT, DWFx, DXF export (G40) | Edit | Medium | M | Built and live tested (0.67.0 run: Revit 2024 79/79, Revit 2027 79/79) (worksharing_enable, workset_rename, workset_delete, local_create; export_obj / _stl / _sat / _dwfx / _dxf). USD export is not in the 2027.4 API |
+| 0.65.0 Survey surface import (G23 completed) | Edit | Low | S | Built and live tested (0.67.0 run: Revit 2024 79/79, Revit 2027 79/79) (toposolid_import LandXML / points, shared or internal coordinates). Creating a topography link is not possible: the API is internal |
+| 0.66.0 Quality gates on sync / save (G44); MCP Activity pane and 2027 context menu (G45) | Edit + UI | Medium | M | Built and live tested (0.67.0 run: Revit 2024 79/79, Revit 2027 79/79) (guard_set, guard_status, save blocked by the gate). Toasts not possible: the 2027 toast API is internal |
+| 0.67.0 MCP resources and prompts (G48); viewport_align / annotation_align on 2024, schedule alignment (G27 completed) | Server + Edit | Medium | S | Built and live tested (0.67.0 run: Revit 2024 79/79, Revit 2027 79/79). The schedule anchor property is internal, so schedules align by their box |
+
 ## Out of scope
 
 | Feature | Status |
